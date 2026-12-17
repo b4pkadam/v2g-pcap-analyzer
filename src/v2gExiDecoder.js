@@ -10,6 +10,8 @@ import { bytesToHex, formatHexDump } from './slacDecoder.js';
 export const V2G_ALLOWED_SIGNALS = {
   SupportedAppProtocolReq: new Set(),
   SupportedAppProtocolRes: new Set(),
+  SECCDiscoveryReq: new Set(),
+  SECCDiscoveryRes: new Set(),
   SessionSetupReq: new Set(),
   SessionSetupRes: new Set(),
   ServiceDiscoveryReq: new Set(),
@@ -43,6 +45,8 @@ export const V2G_ALLOWED_SIGNALS = {
 };
 
 export const V2G_MSG_DESCRIPTIONS = {
+  SECCDiscoveryReq: 'EV broadcasts UDP SECC Discovery Request with requested security (TLS/No-TLS) and transport.',
+  SECCDiscoveryRes: 'EVSE responds with SECC IPv6 address, TCP/TLS port, and security/transport mode.',
   SupportedAppProtocolReq: 'EV initiates protocol handshake specifying supported ISO 15118 / DIN 70121 versions.',
   SupportedAppProtocolRes: 'EVSE acknowledges and selects agreed application protocol schema.',
   SessionSetupReq: 'EV requests session creation with EVCCID identifier.',
@@ -237,6 +241,113 @@ function extractMessageName(root) {
   return root.name;
 }
 
+function formatIpv6(bytes) {
+  const parts = [];
+  for (let i = 0; i < 16; i += 2) {
+    parts.push(((bytes[i] << 8) | bytes[i + 1]).toString(16));
+  }
+  return parts.join(':');
+}
+
+function decodeSdpPdu(pdu, fullHex, hdrNode) {
+  const { frameNo, tsRel, sport, dport, payloadLen, payloadType, exiBytes } = pdu;
+  const secLabel = (b) => (b === 0x00 ? '0x00 (TLS)' : b === 0x10 ? '0x10 (No TLS)' : `0x${b.toString(16).padStart(2, '0')}`);
+  const trpLabel = (b) => (b === 0x00 ? '0x00 (TCP)' : b === 0x10 ? '0x10 (UDP)' : `0x${b.toString(16).padStart(2, '0')}`);
+
+  if (payloadType === 0x9000 && exiBytes.length >= 2) {
+    const sec = secLabel(exiBytes[0]);
+    const trp = trpLabel(exiBytes[1]);
+    return {
+      decodedOk: true,
+      frame: frameNo,
+      ts: Math.round(tsRel * 1e6) / 1e6,
+      name: 'SECCDiscoveryReq',
+      desc: V2G_MSG_DESCRIPTIONS.SECCDiscoveryReq,
+      direction: 'EV -> EVSE',
+      stage: 'SessionSetup',
+      sport,
+      dport,
+      payload_bytes: payloadLen,
+      session_id: '',
+      schema: 'ISO 15118-2 / V2GTP SDP',
+      validation: 'UDP V2GTP SDP',
+      full_hex: fullHex,
+      header_len: 8,
+      payload_label: 'SDP Payload',
+      hex_dump: formatHexDump(fullHex),
+      raw_xml: '',
+      params: {},
+      v2g_params: { Security: sec, TransportProtocol: trp },
+      v2g_tree: [
+        hdrNode,
+        {
+          name: 'SDP_Message',
+          byte_range: [8, 10],
+          children: [
+            {
+              name: 'SECCDiscoveryReq',
+              byte_range: [8, 10],
+              children: [
+                { name: 'Security', value: sec, byte_range: [8, 9] },
+                { name: 'TransportProtocol', value: trp, byte_range: [9, 10] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  }
+
+  if (payloadType === 0x9001 && exiBytes.length >= 20) {
+    const ip = formatIpv6(exiBytes.subarray(0, 16));
+    const port = (exiBytes[16] << 8) | exiBytes[17];
+    const sec = secLabel(exiBytes[18]);
+    const trp = trpLabel(exiBytes[19]);
+    return {
+      decodedOk: true,
+      frame: frameNo,
+      ts: Math.round(tsRel * 1e6) / 1e6,
+      name: 'SECCDiscoveryRes',
+      desc: V2G_MSG_DESCRIPTIONS.SECCDiscoveryRes,
+      direction: 'EVSE -> EV',
+      stage: 'SessionSetup',
+      sport,
+      dport,
+      payload_bytes: payloadLen,
+      session_id: '',
+      schema: 'ISO 15118-2 / V2GTP SDP',
+      validation: 'UDP V2GTP SDP',
+      full_hex: fullHex,
+      header_len: 8,
+      payload_label: 'SDP Payload',
+      hex_dump: formatHexDump(fullHex),
+      raw_xml: '',
+      params: {},
+      v2g_params: { SECC_IPAddress: ip, SECC_Port: String(port), Security: sec, TransportProtocol: trp },
+      v2g_tree: [
+        hdrNode,
+        {
+          name: 'SDP_Message',
+          byte_range: [8, 28],
+          children: [
+            {
+              name: 'SECCDiscoveryRes',
+              byte_range: [8, 28],
+              children: [
+                { name: 'SECC_IPAddress', value: ip, byte_range: [8, 24] },
+                { name: 'SECC_Port', value: String(port), byte_range: [24, 26] },
+                { name: 'Security', value: sec, byte_range: [26, 27] },
+                { name: 'TransportProtocol', value: trp, byte_range: [27, 28] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  }
+  return null;
+}
+
 export class BrowserV2gDecoder {
   constructor(sapGrammarJson, iso2GrammarJson) {
     this.sapGrammars = sapGrammarJson ? Grammars.fromJson(sapGrammarJson) : null;
@@ -257,6 +368,11 @@ export class BrowserV2gDecoder {
     const { frameNo, tsRel, sport, dport, payloadLen, fullBytes, exiBytes } = pdu;
     const fullHex = bytesToHex(fullBytes).toUpperCase();
     const hdrNode = buildV2gtpHeaderNode(fullBytes);
+
+    if (pdu.payloadType === 0x9000 || pdu.payloadType === 0x9001) {
+      const sdp = decodeSdpPdu(pdu, fullHex, hdrNode);
+      if (sdp) return sdp;
+    }
 
     let decoded = null;
     const decodeErrors = [];
@@ -338,6 +454,17 @@ export class BrowserV2gDecoder {
     const numericSignals = {};
     const rootTree = finalizeTreeNode(decoded.handler.root, flatParams, numericSignals);
 
+    // Preserve all offered AppProtocol entries on SupportedAppProtocolReq so SAP SchemaID selection is traceable
+    let appProtocols = null;
+    if (msgName === 'SupportedAppProtocolReq' && Array.isArray(rootTree.children)) {
+      appProtocols = rootTree.children
+        .filter((c) => c.name === 'AppProtocol' && Array.isArray(c.children))
+        .map((c) => Object.fromEntries(c.children.filter((x) => x.value !== undefined).map((x) => [x.name, x.value])));
+      if (appProtocols.length > 1) {
+        flatParams.OfferedProtocols = appProtocols.map((p) => `${p.SchemaID}:${p.ProtocolNamespace}`).join(', ');
+      }
+    }
+
     // Compute synthesized target/present power if both voltage and bounded current are valid
     if (numericSignals.EV_TargetVoltage_V !== undefined && numericSignals.EV_TargetCurrent_A !== undefined) {
       const pt = Math.max(0, Number(((numericSignals.EV_TargetVoltage_V * numericSignals.EV_TargetCurrent_A) / 1000).toFixed(3)));
@@ -385,6 +512,7 @@ export class BrowserV2gDecoder {
       raw_xml: decoded.handler.xmlParts.join(''),
       params: filteredParams,
       v2g_params: flatParams,
+      ...(appProtocols ? { _appProtocols: appProtocols } : {}),
       v2g_tree: [hdrNode, rootTree],
     };
   }
@@ -401,6 +529,6 @@ export function determineMsgStage(msgName) {
   if (m.includes('cablecheck')) return 'CableCheck';
   if (m.includes('chargeparameter') || m.includes('scheduleexchange') || m.includes('payment') || m.includes('auth') || m.includes('cert')) return 'ChargeParameter';
   if (m.includes('servicediscovery') || m.includes('servicedetail') || m.includes('serviceselection')) return 'ServiceDiscovery';
-  if (m.includes('sessionsetup') || m.includes('supportedappprotocol')) return 'SessionSetup';
+  if (m.includes('sessionsetup') || m.includes('supportedappprotocol') || m.includes('seccdiscovery')) return 'SessionSetup';
   return 'Other';
 }

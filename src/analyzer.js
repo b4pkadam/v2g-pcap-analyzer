@@ -30,7 +30,7 @@ export const SIGNAL_METADATA = {
 function detectProtocolStages(messages) {
   if (!messages.length) return [];
   let stageOrder = [
-    ['SessionSetup', ['SupportedAppProtocol', 'SessionSetup']],
+    ['SessionSetup', ['SECCDiscovery', 'SupportedAppProtocol', 'SessionSetup']],
     ['ServiceDiscovery', ['ServiceDiscovery', 'ServiceDetail', 'ServiceSelection']],
     ['ChargeParameter', ['PaymentServiceSelection', 'PaymentDetails', 'Authorization', 'Certificate', 'ChargeParameterDiscovery', 'ScheduleExchange']],
     ['CableCheck', ['CableCheck']],
@@ -195,12 +195,25 @@ export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
   const v2gDecoder = new BrowserV2gDecoder(grammars.sap || null, grammars.iso2 || null);
   const v2gMessages = v2gtpFrames.map((pdu) => v2gDecoder.decodeV2gtpPdu(pdu));
 
-  // Detect negotiated schema from SAP if DIN 70121 or ISO 15118-20 is selected
-  let negotiatedNs = '';
+  // Resolve exact negotiated protocol from SAP Req + Res SchemaID and check SDP TLS flag
+  let offeredApps = [];
+  let selectedSchemaId = '';
+  let sdpRequestsTls = false;
   for (const m of v2gMessages) {
-    const ns = m.v2g_params?.ProtocolNamespace;
-    if (ns) negotiatedNs = ns;
+    if (m.name === 'SupportedAppProtocolReq') {
+      if (Array.isArray(m._appProtocols)) offeredApps = m._appProtocols;
+      else if (m.v2g_params?.ProtocolNamespace) {
+        offeredApps = [{ SchemaID: m.v2g_params.SchemaID || '1', ProtocolNamespace: m.v2g_params.ProtocolNamespace }];
+      }
+      delete m._appProtocols;
+    } else if (m.name === 'SupportedAppProtocolRes' && m.v2g_params?.SchemaID) {
+      selectedSchemaId = String(m.v2g_params.SchemaID);
+    } else if (m.name === 'SECCDiscoveryRes' && String(m.v2g_params?.Security || '').includes('0x00')) {
+      sdpRequestsTls = true;
+    }
   }
+  const matchedApp = offeredApps.find((a) => String(a.SchemaID) === selectedSchemaId);
+  const negotiatedNs = matchedApp?.ProtocolNamespace || (offeredApps.length === 1 ? offeredApps[0].ProtocolNamespace : '');
 
   const messages = [...slacRes.messages, ...v2gMessages];
   messages.sort((a, b) => (a.ts - b.ts) || (a.frame - b.frame));
@@ -246,22 +259,25 @@ export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
     if (SIGNAL_METADATA[k]) meta[k] = SIGNAL_METADATA[k];
   }
 
+  const hasV2gExiDecoded = v2gMessages.some((m) => m.decodedOk && !m.name.startsWith('SECCDiscovery'));
   const hasV2gDecoded = v2gMessages.some((m) => m.decodedOk);
   const hasV2gtpFailed = v2gMessages.some((m) => !m.decodedOk);
   const hasSlac = slacRes.messages.length > 0;
-  const method = hasV2gDecoded && hasSlac
+  const method = hasV2gExiDecoded && hasSlac
     ? 'browser_exificient_slac'
-    : hasV2gDecoded
+    : hasV2gExiDecoded
       ? 'browser_exificient_exi'
       : hasSlac
         ? 'browser_slac'
-        : 'browser_v2gtp_fallback';
+        : hasV2gDecoded
+          ? 'browser_sdp'
+          : 'browser_v2gtp_fallback';
 
   let warning = '';
-  if (!hasV2gDecoded && hasTlsRecords && !hasV2gtpFailed) {
-    warning = 'TLS-encrypted V2G TCP traffic detected — browser EXI decoder requires plaintext V2GTP or TLS decryption keys.';
+  if (!hasV2gExiDecoded && (hasTlsRecords || sdpRequestsTls) && !hasV2gtpFailed) {
+    warning = 'TLS-encrypted V2G session detected (SLAC + SDP decoded; SAP/V2G are inside TLS and require TLS keys).';
   } else if (hasV2gtpFailed && negotiatedNs && !negotiatedNs.includes('15118:2:2013')) {
-    warning = `Negotiated protocol (${negotiatedNs}) does not match loaded ISO 15118-2 grammar (DIN 70121 / ISO 15118-20 schema needed).`;
+    warning = `SLAC/SDP/SAP decoded — negotiated ${negotiatedNs} (DIN 70121 / ISO 15118-20 grammar not yet in static bundle).`;
   } else if (hasV2gtpFailed) {
     warning = 'Some V2GTP EXI frames could not decode against ISO 15118-2/SAP grammars — click a V2GTP_Frame row to inspect DecodeError.';
   }

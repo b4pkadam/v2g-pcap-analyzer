@@ -163,18 +163,76 @@ test('decodes PCAPNG container with SLAC frame', () => {
   assert.equal(res.messages[0].v2g_params.RunID, 'aa:bb:cc:dd:ee:ff:00:11');
 });
 
-test('decodes real-world non-strict EXI capture (Honda SLAC + SAP + ISO 15118-2)', () => {
-  const realPcapPath = path.resolve(root, '..', '2026-05-20_16-46-12_Honda_IOP_VehicleTesting_CustomCurrentDemandTestCaseRampDown_001.pcap');
-  if (!fs.existsSync(realPcapPath)) return;
-  const buf = fs.readFileSync(realPcapPath);
-  const res = analyzePcapBuffer(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), 'honda.pcap', { sap: sapGrammar, iso2: iso2Grammar });
-  assert.equal(res.method, 'browser_exificient_slac');
-  assert.equal(res.msg_count, 462);
+test('decodes non-strict EXI capture (SAP + CurrentDemandRes + sentinel filtering)', () => {
+  const evMac = '020000000001';
+  const evseMac = '020000000002';
+  const evIp = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+  const evseIp = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+
+  const sapReq = '8000EBAB9371D34B9B79D189A98989C1D191D191818999D26B9B3A232B30020000040040';
+  const sapRes = '80400040';
+  const cdValid = '80980204488CD115599DE210E00000002040C408703020C03400060E44452A544553542A303030310008';
+  const cdSentinel = '80980204488CD115599DE210E00000002040C408703030C3FFFC0400060E44452A544553542A303030310008';
+
+  let evSeq = 1000;
+  let seccSeq = 2000;
+  const evPkt = (hex) => {
+    const f = buildIpv6TcpV2gtp(evseMac, evMac, evIp, evseIp, 49152, 15118, evSeq, hex);
+    evSeq += 8 + hex.length / 2;
+    return f;
+  };
+  const seccPkt = (hex) => {
+    const f = buildIpv6TcpV2gtp(evMac, evseMac, evseIp, evIp, 15118, 49152, seccSeq, hex);
+    seccSeq += 8 + hex.length / 2;
+    return f;
+  };
+
+  const pkts = [
+    { sec: 10, usec: 0,      bytes: evPkt(sapReq) },
+    { sec: 10, usec: 20000,  bytes: seccPkt(sapRes) },
+    { sec: 10, usec: 50000,  bytes: seccPkt(cdValid) },
+    { sec: 10, usec: 100000, bytes: seccPkt(cdSentinel) },
+  ];
+
+  const res = analyzePcapBuffer(wrapPcap(pkts), 'non_strict_sample.pcap', { sap: sapGrammar, iso2: iso2Grammar });
+  assert.equal(res.method, 'browser_exificient_exi');
+  assert.equal(res.msg_count, 4);
   assert.equal(res.msg_types.V2GTP_Frame || 0, 0);
-  assert.equal(res.msg_types.SupportedAppProtocolReq, 1);
-  assert.equal(res.msg_types.SupportedAppProtocolRes, 1);
-  assert.equal(res.msg_types.CurrentDemandReq, 100);
-  assert.equal(res.msg_types.CurrentDemandRes, 100);
-  assert.equal(res.stats.EVSE_PresentVoltage_V.max, 391);
+  assert.equal(res.messages[0].name, 'SupportedAppProtocolReq');
+  assert.equal(res.messages[1].name, 'SupportedAppProtocolRes');
+  assert.equal(res.messages[2].params.EVSE_PresentVoltage_V, 391);
+  assert.equal(res.messages[2].params.EVSE_PresentCurrent_A, 1.3);
+  assert.equal(res.messages[3].v2g_params.EVSEPresentCurrent, '32767 A');
   assert.equal(res.stats.EVSE_PresentCurrent_A.max, 1.3);
+});
+
+function buildIpv6UdpSdp(dstMac, srcMac, srcIp, dstIp, sport, dport, payloadType, bodyBytes) {
+  const v2gtp = [0x01, 0xfe, ...u16BE(payloadType), ...u32BE(bodyBytes.length), ...bodyBytes];
+  const udpLen = 8 + v2gtp.length;
+  const udp = [...u16BE(sport), ...u16BE(dport), ...u16BE(udpLen), 0x00, 0x00, ...v2gtp];
+  const ipv6 = [0x60, 0, 0, 0, ...u16BE(udpLen), 17, 64, ...srcIp, ...dstIp, ...udp];
+  return [...fromHex(dstMac), ...fromHex(srcMac), 0x86, 0xdd, ...ipv6];
+}
+
+test('decodes SLAC + UDP SDP (TLS) + TLS warning when V2G is encrypted', () => {
+  const evMac = '020000000001';
+  const evseMac = '020000000002';
+  const evIp = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+  const evseIp = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+
+  const slac = buildEthSlac('ffffffffffff', evMac, 0x6064, [0, 0, ...fromHex('1122334455667788')]);
+  const sdpReq = buildIpv6UdpSdp('333300000001', evMac, evIp, [0xff, 0x02, ...Array(13).fill(0), 1], 49152, 15118, 0x9000, [0x00, 0x00]);
+  const sdpRes = buildIpv6UdpSdp(evMac, evseMac, evseIp, evIp, 15118, 49152, 0x9001, [...evseIp, ...u16BE(61234), 0x00, 0x00]);
+
+  const res = analyzePcapBuffer(wrapPcap([
+    { sec: 1, usec: 0, bytes: slac },
+    { sec: 1, usec: 10000, bytes: sdpReq },
+    { sec: 1, usec: 20000, bytes: sdpRes },
+  ]), 'tls_session.pcap', { sap: sapGrammar, iso2: iso2Grammar });
+
+  assert.equal(res.msg_count, 3);
+  assert.deepEqual(res.messages.map((m) => m.name), ['CM_SLAC_PARM.REQ', 'SECCDiscoveryReq', 'SECCDiscoveryRes']);
+  assert.equal(res.messages[1].v2g_params.Security, '0x00 (TLS)');
+  assert.equal(res.messages[2].v2g_params.SECC_Port, '61234');
+  assert.match(res.warning, /TLS-encrypted V2G session detected/);
 });
