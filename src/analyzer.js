@@ -3,10 +3,10 @@
  * Combines pcapParser + netV2gtp + slacDecoder + BrowserV2gDecoder + stage/fault/energy analytics.
  */
 
-import { parseCaptureFile } from './pcapParser.js';
-import { extractProtocolFrames } from './netV2gtp.js';
-import { decodeSlacFrames } from './slacDecoder.js';
-import { BrowserV2gDecoder, determineMsgStage } from './v2gExiDecoder.js';
+import { parseCaptureFile } from './pcapParser.js?v=11';
+import { extractProtocolFrames } from './netV2gtp.js?v=11';
+import { decodeSlacFrames } from './slacDecoder.js?v=11';
+import { BrowserV2gDecoder, determineMsgStage } from './v2gExiDecoder.js?v=11';
 
 export const SIGNAL_METADATA = {
   EVSE_PresentVoltage_V:   { unit: 'V',  cat: 'EVSE Physical', desc: 'EVSE actual output voltage' },
