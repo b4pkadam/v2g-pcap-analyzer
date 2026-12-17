@@ -38,7 +38,14 @@ function unwrapLinkLayer(linkType, data) {
     const { ethType, payload } = stripVlans(rawEt, data.subarray(20));
     return { ethType, srcMac: macColon(data, 12), dstMac: '', payload };
   }
-  if (linkType === 101 && data.length >= 1) {
+  if (linkType === 0 || linkType === 108) {
+    // DLT_NULL / DLT_LOOP: 4-byte protocol family header followed directly by IPv4 or IPv6
+    if (data.length < 5) return null;
+    const ver = data[4] >> 4;
+    if (ver !== 4 && ver !== 6) return null;
+    return { ethType: ver === 6 ? 0x86dd : 0x0800, srcMac: '', dstMac: '', payload: data.subarray(4) };
+  }
+  if ((linkType === 101 || linkType === 12) && data.length >= 1) {
     const ver = data[0] >> 4;
     return { ethType: ver === 6 ? 0x86dd : 0x0800, srcMac: '', dstMac: '', payload: data };
   }

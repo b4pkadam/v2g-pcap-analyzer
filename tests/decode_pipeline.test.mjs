@@ -236,3 +236,39 @@ test('decodes SLAC + UDP SDP (TLS) + TLS warning when V2G is encrypted', () => {
   assert.equal(res.messages[2].v2g_params.SECC_Port, '61234');
   assert.match(res.warning, /TLS-encrypted V2G session detected/);
 });
+
+test('decodes DLT_NULL loopback capture (UDP SDP + SAP) without false-decoding non-ISO2 bodies', () => {
+  const ip6Src = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+  const ip6Dst = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+  const wrapLoop = (l3) => [0x1e, 0x00, 0x00, 0x00, ...l3]; // macOS AF_INET6=30 DLT_NULL
+
+  const sdpBody = [0x01, 0xfe, 0x90, 0x00, 0, 0, 0, 2, 0x10, 0x00];
+  const udp = [...u16BE(50000), ...u16BE(15118), ...u16BE(8 + sdpBody.length), 0, 0, ...sdpBody];
+  const pkt1 = wrapLoop([0x60, 0, 0, 0, ...u16BE(udp.length), 17, 64, ...ip6Src, ...ip6Dst, ...udp]);
+
+  const dinSapReq = fromHex('8000DBAB9371D3234B71D1B981899189D191818991D26B9B3A232B30020000040001D75726E3A69736F3A31353131383A323A323031333A4D73674465660040000100880');
+  const dinSapRes = fromHex('80400040'); // selects SchemaID=1 -> urn:din:70121:2012:MsgDef
+  const dinBody = [0x01, 0xfe, 0x80, 0x01, 0, 0, 0, 4, 0x80, 0x98, 0x00, 0x00];
+
+  const makeTcpLoop = (sport, dport, seq, bytes) => {
+    const tcp = [...u16BE(sport), ...u16BE(dport), ...u32BE(seq), ...u32BE(1), 0x50, 0x18, 0xff, 0xff, 0, 0, 0, 0, ...bytes];
+    return wrapLoop([0x60, 0, 0, 0, ...u16BE(tcp.length), 6, 64, ...ip6Src, ...ip6Dst, ...tcp]);
+  };
+  const v2gtpSapReq = [0x01, 0xfe, 0x80, 0x01, ...u32BE(dinSapReq.length), ...dinSapReq];
+  const v2gtpSapRes = [0x01, 0xfe, 0x80, 0x01, ...u32BE(dinSapRes.length), ...dinSapRes];
+
+  const pcapHeader = [0xd4, 0xc3, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...u32LE(65535), ...u32LE(0)]; // linkType=0 DLT_NULL
+  const pkts = [
+    { sec: 1, usec: 0, bytes: pkt1 },
+    { sec: 1, usec: 1000, bytes: makeTcpLoop(50001, 15118, 100, v2gtpSapReq) },
+    { sec: 1, usec: 2000, bytes: makeTcpLoop(15118, 50001, 200, v2gtpSapRes) },
+    { sec: 1, usec: 3000, bytes: makeTcpLoop(50001, 15118, 100 + v2gtpSapReq.length, dinBody) },
+  ];
+  const out = [...pcapHeader];
+  for (const p of pkts) out.push(...u32LE(p.sec), ...u32LE(p.usec), ...u32LE(p.bytes.length), ...u32LE(p.bytes.length), ...p.bytes);
+
+  const res = analyzePcapBuffer(new Uint8Array(out).buffer, 'loop_din.pcap', { sap: sapGrammar, iso2: iso2Grammar });
+  assert.equal(res.msg_count, 4);
+  assert.deepEqual(res.messages.map((m) => m.name), ['SECCDiscoveryReq', 'SupportedAppProtocolReq', 'SupportedAppProtocolRes', 'V2GTP_Frame']);
+  assert.match(res.warning, /urn:din:70121:2012:MsgDef/);
+});

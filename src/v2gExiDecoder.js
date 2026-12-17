@@ -364,7 +364,7 @@ export class BrowserV2gDecoder {
     return { handler, schemaLabel, strict };
   }
 
-  decodeV2gtpPdu(pdu) {
+  decodeV2gtpPdu(pdu, opts = {}) {
     const { frameNo, tsRel, sport, dport, payloadLen, fullBytes, exiBytes } = pdu;
     const fullHex = bytesToHex(fullBytes).toUpperCase();
     const hdrNode = buildV2gtpHeaderNode(fullBytes);
@@ -376,7 +376,9 @@ export class BrowserV2gDecoder {
 
     let decoded = null;
     const decodeErrors = [];
-    if (exiBytes.length > 0 && (pdu.payloadType === 0x8001 || pdu.payloadType === 0x8004)) {
+    if (opts.skipIso2Reason) {
+      decodeErrors.push(opts.skipIso2Reason);
+    } else if (exiBytes.length > 0 && (pdu.payloadType === 0x8001 || pdu.payloadType === 0x8004)) {
       // Strip optional 4-byte "$EXI" cookie header (0x24 0x45 0x58 0x49) if present
       const exiStream =
         exiBytes.length > 4 &&

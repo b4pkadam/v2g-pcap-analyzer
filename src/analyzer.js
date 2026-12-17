@@ -193,27 +193,40 @@ export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
   const slacRes = decodeSlacFrames(slacRawFrames);
 
   const v2gDecoder = new BrowserV2gDecoder(grammars.sap || null, grammars.iso2 || null);
-  const v2gMessages = v2gtpFrames.map((pdu) => v2gDecoder.decodeV2gtpPdu(pdu));
+  const sortedV2gtp = [...v2gtpFrames].sort((a, b) => (a.tsRel - b.tsRel) || (a.frameNo - b.frameNo));
 
-  // Resolve exact negotiated protocol from SAP Req + Res SchemaID and check SDP TLS flag
+  // Decode V2GTP PDUs sequentially so SAP schema selection governs subsequent frames
   let offeredApps = [];
   let selectedSchemaId = '';
+  let negotiatedNs = '';
   let sdpRequestsTls = false;
-  for (const m of v2gMessages) {
-    if (m.name === 'SupportedAppProtocolReq') {
-      if (Array.isArray(m._appProtocols)) offeredApps = m._appProtocols;
-      else if (m.v2g_params?.ProtocolNamespace) {
-        offeredApps = [{ SchemaID: m.v2g_params.SchemaID || '1', ProtocolNamespace: m.v2g_params.ProtocolNamespace }];
+  const v2gMessages = [];
+
+  for (const pdu of sortedV2gtp) {
+    const skipIso2 = negotiatedNs && !negotiatedNs.includes('15118:2:2013');
+    const msg = v2gDecoder.decodeV2gtpPdu(
+      pdu,
+      skipIso2 ? { skipIso2Reason: `Negotiated ${negotiatedNs} (not in ISO 15118-2 grammar)` } : {},
+    );
+    v2gMessages.push(msg);
+
+    if (msg.name === 'SupportedAppProtocolReq') {
+      if (Array.isArray(msg._appProtocols)) offeredApps = msg._appProtocols;
+      else if (msg.v2g_params?.ProtocolNamespace) {
+        offeredApps = [{ SchemaID: msg.v2g_params.SchemaID || '1', ProtocolNamespace: msg.v2g_params.ProtocolNamespace }];
       }
-      delete m._appProtocols;
-    } else if (m.name === 'SupportedAppProtocolRes' && m.v2g_params?.SchemaID) {
-      selectedSchemaId = String(m.v2g_params.SchemaID);
-    } else if (m.name === 'SECCDiscoveryRes' && String(m.v2g_params?.Security || '').includes('0x00')) {
+      delete msg._appProtocols;
+    } else if (msg.name === 'SupportedAppProtocolRes' && msg.v2g_params?.SchemaID) {
+      selectedSchemaId = String(msg.v2g_params.SchemaID);
+      const matched = offeredApps.find((a) => String(a.SchemaID) === selectedSchemaId);
+      if (matched?.ProtocolNamespace) negotiatedNs = matched.ProtocolNamespace;
+    } else if (msg.name === 'SECCDiscoveryRes' && String(msg.v2g_params?.Security || '').includes('0x00')) {
       sdpRequestsTls = true;
     }
   }
-  const matchedApp = offeredApps.find((a) => String(a.SchemaID) === selectedSchemaId);
-  const negotiatedNs = matchedApp?.ProtocolNamespace || (offeredApps.length === 1 ? offeredApps[0].ProtocolNamespace : '');
+  if (!negotiatedNs && offeredApps.length === 1) {
+    negotiatedNs = offeredApps[0].ProtocolNamespace;
+  }
 
   const messages = [...slacRes.messages, ...v2gMessages];
   messages.sort((a, b) => (a.ts - b.ts) || (a.frame - b.frame));
