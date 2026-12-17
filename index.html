@@ -211,6 +211,11 @@
               📍 Cursor
             </button>
 
+            <!-- Synchronize Zoom Toggle -->
+            <button class="btn-sm active" id="btnISyncZoom" onclick="app.toggleSyncZoom()" title="Synchronize Time Zoom between Voltage and Current">
+              🔗 Sync
+            </button>
+
             <!-- Chart Snapshot Button -->
             <button class="btn-sm" onclick="app.exportChartImage('iCanvas', 'current_chart')" title="Save Chart Image">
               📷
@@ -441,7 +446,7 @@
   </div>
 </div>
 
-<script type="module" src="./js/browserBridge.js?v=7"></script>
-<script src="./js/app.js?v=7"></script>
+<script type="module" src="./js/browserBridge.js?v=8"></script>
+<script src="./js/app.js?v=8"></script>
 </body>
 </html>

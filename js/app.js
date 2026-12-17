@@ -487,7 +487,7 @@ const app = {
 
     const W = canvas.width / this.DPR;
     const H = canvas.height / this.DPR;
-    const P = {top: 12, right: 12, bottom: 24, left: 44};
+    const P = {top: 12, right: 12, bottom: 24, left: 54};
     const cW = W - P.left - P.right;
     const cH = H - P.top - P.bottom;
 
@@ -664,7 +664,8 @@ const app = {
       ctx.lineTo(W - P.right, y);
       ctx.stroke();
       const val5 = Math.round(v / 5) * 5;
-      ctx.fillText(val5.toString(), P.left - 5, y + 3);
+      const unitSuffix = yLbl ? ` ${yLbl}` : '';
+      ctx.fillText(`${val5}${unitSuffix}`, P.left - 6, y + 3);
     }
 
     // ── UNIFORM X-AXIS TICKS & LABELS ────────────────────────────────────────
@@ -1079,13 +1080,14 @@ const app = {
             this.zoom[otherKey].tMax = this.zoom[dKey].tMax;
           }
 
-          // Vertical Pan (Multiples of 5)
+          // Vertical Pan (Multiples of 5, span-preserving)
           const dy = my - ds.startY;
           const dVal = dy * ((ds.startYMax - ds.startYMin) / meta.cH);
           const dVal5 = this.toMultipleOf5(dVal);
+          const ySpan = Math.max(5, this.toMultipleOf5(ds.startYMax - ds.startYMin));
           this.zoom[dKey].autoY = false;
           this.zoom[dKey].yMin = this.toMultipleOf5(ds.startYMin + dVal5);
-          this.zoom[dKey].yMax = this.toMultipleOf5(ds.startYMax + dVal5);
+          this.zoom[dKey].yMax = this.zoom[dKey].yMin + ySpan;
 
           this.scheduleRender();
         } else if(ds.type === 'select') {
@@ -1246,7 +1248,7 @@ const app = {
       this.updateDeltaBar(dKey, sigs);
     });
 
-    // WHEEL (NORMAL = VERTICAL ZOOM, CTRL+SCROLL = HORIZONTAL ZOOM)
+    // WHEEL (NORMAL = VERTICAL ZOOM, SHIFT/HORIZONTAL = PAN X, CTRL+SCROLL = HORIZONTAL ZOOM)
     overlay.addEventListener('wheel', e => {
       e.preventDefault();
       const meta = window[`_${cId}`];
@@ -1255,9 +1257,10 @@ const app = {
       const rect = wrap.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
-      const {P, W, H, tMin, tMax, yMin, yMax, cW, cH} = meta;
+      const {P, H, tMin, tMax, yMin, yMax, cW, cH} = meta;
 
       if(e.ctrlKey || e.metaKey) {
+        if(!e.deltaY) return;
         // Ctrl + Scroll: Horizontal Zoom
         const tRange = tMax - tMin;
         const frac = Math.max(0, Math.min(1, (mx - P.left) / cW));
@@ -1277,22 +1280,29 @@ const app = {
           }
           this.scheduleRender();
         }
-      } else {
-        // Normal Scroll: Vertical Zoom (Multiples of 5)
-        const yRange = yMax - yMin;
-        const fracY = Math.max(0, Math.min(1, (H - P.bottom - my) / cH));
-        const yCursor = yMin + fracY * yRange;
-        const factor = e.deltaY > 0 ? 1.2 : 0.8;
-        let newSpan = this.toMultipleOf5(yRange * factor);
-        if(newSpan < 5) newSpan = 5;
-        const midCursor = this.toMultipleOf5(yCursor);
-        let newYMin = midCursor - this.toMultipleOf5Floor(newSpan * fracY);
-        let newYMax = newYMin + newSpan;
-
-        this.zoom[dKey].autoY = false;
-        this.zoom[dKey].yMin = newYMin;
-        this.zoom[dKey].yMax = newYMax;
+      } else if(e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        // Horizontal Pan (Shift+Scroll or horizontal swipe)
+        const dRaw = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if(!dRaw) return;
+        const tRange = tMax - tMin;
+        const tFull = this.data.session_end || 10;
+        const dt = (dRaw / Math.max(100, cW)) * tRange;
+        let newMin = tMin + dt;
+        let newMax = tMax + dt;
+        if(newMin < 0) { newMax -= newMin; newMin = 0; }
+        if(newMax > tFull) { newMin = Math.max(0, newMin - (newMax - tFull)); newMax = tFull; }
+        this.zoom[dKey].tMin = newMin;
+        this.zoom[dKey].tMax = newMax;
+        if(this.syncZoom) {
+          const otherKey = dKey === 'v' ? 'i' : 'v';
+          this.zoom[otherKey].tMin = newMin;
+          this.zoom[otherKey].tMax = newMax;
+        }
         this.scheduleRender();
+      } else if(Math.abs(e.deltaY) > 0) {
+        // Normal Scroll: Cursor-Anchored Vertical Zoom (Multiples of 5, bias-free)
+        const fracY = Math.max(0, Math.min(1, (H - P.bottom - my) / cH));
+        this._applyStepYZoom(dKey, yMin, yMax, e.deltaY < 0, fracY);
       }
     }, {passive:false});
 
@@ -1339,11 +1349,13 @@ const app = {
 
   toggleSyncZoom() {
     this.syncZoom = !this.syncZoom;
-    const btn = document.getElementById('btnSyncZoom');
-    if(btn) {
-      btn.classList.toggle('active', this.syncZoom);
-      btn.textContent = this.syncZoom ? '🔗 Sync' : '🔗 Unsynced';
-    }
+    ['btnSyncZoom', 'btnISyncZoom'].forEach(id => {
+      const btn = document.getElementById(id);
+      if(btn) {
+        btn.classList.toggle('active', this.syncZoom);
+        btn.textContent = this.syncZoom ? '🔗 Sync' : '🔗 Unsynced';
+      }
+    });
   },
 
   cycleBandMode(dKey) {
@@ -1439,30 +1451,34 @@ const app = {
     this.scheduleRender();
   },
 
+  _applyStepYZoom(dKey, yMin, yMax, zoomIn, fracY = 0.5) {
+    const curSpan = Math.max(5, this.toMultipleOf5(yMax - yMin));
+    let newSpan;
+    if(zoomIn) {
+      newSpan = curSpan <= 5 ? 5 : Math.max(5, Math.min(curSpan - 5, this.toMultipleOf5(curSpan * 0.8)));
+    } else {
+      newSpan = Math.max(curSpan + 5, this.toMultipleOf5(curSpan * 1.2));
+    }
+    const anchor = yMin + fracY * curSpan;
+    const newYMin = this.toMultipleOf5(anchor - newSpan * fracY);
+    this.zoom[dKey].autoY = false;
+    this.zoom[dKey].yMin = newYMin;
+    this.zoom[dKey].yMax = newYMin + newSpan;
+    this.scheduleRender();
+  },
+
   zoomInY(dKey) {
     const sigs = dKey === 'v' ? this.VOLT_SIGS : this.CURR_SIGS;
     const {tMin, tMax} = this.getZoom(dKey);
     const curY = this.getYRange(sigs, tMin, tMax, dKey);
-    const mid = this.toMultipleOf5((curY.min + curY.max) / 2);
-    let span = this.toMultipleOf5((curY.max - curY.min) * 0.75);
-    if(span < 5) span = 5;
-    this.zoom[dKey].autoY = false;
-    this.zoom[dKey].yMin = mid - this.toMultipleOf5Floor(span / 2);
-    this.zoom[dKey].yMax = this.zoom[dKey].yMin + span;
-    this.scheduleRender();
+    this._applyStepYZoom(dKey, curY.min, curY.max, true, 0.5);
   },
 
   zoomOutY(dKey) {
     const sigs = dKey === 'v' ? this.VOLT_SIGS : this.CURR_SIGS;
     const {tMin, tMax} = this.getZoom(dKey);
     const curY = this.getYRange(sigs, tMin, tMax, dKey);
-    const mid = this.toMultipleOf5((curY.min + curY.max) / 2);
-    let span = this.toMultipleOf5((curY.max - curY.min) * 1.333);
-    if(span < 5) span = 5;
-    this.zoom[dKey].autoY = false;
-    this.zoom[dKey].yMin = mid - this.toMultipleOf5Floor(span / 2);
-    this.zoom[dKey].yMax = this.zoom[dKey].yMin + span;
-    this.scheduleRender();
+    this._applyStepYZoom(dKey, curY.min, curY.max, false, 0.5);
   },
 
   resetY(dKey) {
