@@ -186,18 +186,17 @@ const app = {
     if(!isShown) menu.classList.add('show');
   },
 
+  switchTab(target) {
+    document.querySelectorAll('.nav-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === target));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.toggle('active', c.id === `tab-${target}`));
+    if(target === 'signals' && this.data) {
+      this.scheduleRender();
+    }
+  },
+
   setupTabs() {
     document.querySelectorAll('.nav-tab').forEach(tab => {
-      tab.addEventListener('click', () => {
-        const target = tab.dataset.tab;
-        document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
-        document.querySelectorAll('.tab-content').forEach(c=>c.classList.remove('active'));
-        tab.classList.add('active');
-        document.getElementById(`tab-${target}`).classList.add('active');
-        if(target === 'signals' && this.data) {
-          this.scheduleRender();
-        }
-      });
+      tab.addEventListener('click', () => this.switchTab(tab.dataset.tab));
     });
   },
 
@@ -618,33 +617,46 @@ const app = {
         this._drawFitWatermarks(ctx, fitGroups, P, W, cH, isLight);
       }
     } else if(bMode === 'stages' && this.data.stages?.length) {
-      // Broad protocol stage bands
-      this.data.stages.forEach(st => {
-        const col = this.PHASE_COL[st.name] || {fill:'#1a2030', text:'#888'};
-        const x1 = tX(Math.max(st.start, tMin));
-        const x2 = tX(Math.min(st.end, tMax));
+      // Contiguous broad protocol stage bands using phase colors
+      const activeStages = this.data.stages.filter(s => s.msg_count > 0 || s.duration > 0);
+      const tFull = this.data.session_end || 10;
+      activeStages.forEach((st, idx) => {
+        const nextSt = activeStages[idx + 1];
+        const segStart = st.start;
+        const segEnd = nextSt ? Math.max(st.end, nextSt.start) : Math.max(st.end, tFull);
+        const x1 = tX(Math.max(segStart, tMin));
+        const x2 = tX(Math.min(segEnd, tMax));
         if(x2 < P.left || x1 > W - P.right) return;
 
         const cx1 = Math.max(x1, P.left);
         const cx2 = Math.min(x2, W - P.right);
-        ctx.fillStyle = col.fill + (isLight ? '18' : '22');
-        ctx.fillRect(cx1, P.top, cx2 - cx1, cH);
+        const bandW = cx2 - cx1;
+        if(bandW <= 0) return;
+
+        const stStyle = this.STAGE_MSG_STYLE[st.name] || this.STAGE_MSG_STYLE.Other;
+        ctx.fillStyle = isLight ? stStyle.reqBgLight : stStyle.reqBgDark;
+        ctx.fillRect(cx1, P.top, bandW, cH);
 
         // Divider
-        ctx.strokeStyle = isLight ? 'rgba(148, 163, 184, 0.4)' : 'rgba(100, 116, 139, 0.3)';
+        ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.22)' : 'rgba(203, 213, 225, 0.24)';
         ctx.lineWidth = 1;
-        ctx.setLineDash([3, 3]);
+        ctx.setLineDash([4, 3]);
         ctx.beginPath();
         ctx.moveTo(cx1, P.top);
         ctx.lineTo(cx1, H - P.bottom);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        if(cx2 - cx1 > 32) {
-          ctx.fillStyle = isLight ? 'rgba(51, 65, 85, 0.45)' : 'rgba(203, 213, 225, 0.38)';
-          ctx.font = '8.5px monospace';
+        if(bandW > 36) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(cx1, P.top, bandW, cH);
+          ctx.clip();
+          ctx.fillStyle = isLight ? stStyle.reqTxtLight : stStyle.reqTxtDark;
+          ctx.font = 'bold 9.5px monospace';
           ctx.textAlign = 'center';
-          ctx.fillText(st.name, (cx1 + cx2) / 2, P.top + 9);
+          ctx.fillText(st.name, (cx1 + cx2) / 2, P.top + 12);
+          ctx.restore();
         }
       });
     }
@@ -1497,7 +1509,12 @@ const app = {
       this.zoom[otherKey].tMax = maxT;
       this.zoom[otherKey].autoY = true;
     }
+    this.clearStageHighlight();
     this.scheduleRender();
+  },
+
+  clearStageHighlight() {
+    document.querySelectorAll('.stage-step.active-focus').forEach(el => el.classList.remove('active-focus'));
   },
 
   panLeft(dKey) {
@@ -1533,13 +1550,23 @@ const app = {
     this.scheduleRender();
   },
 
-  jumpToStage(dKey, start, end) {
-    let newMin = Math.max(0, start - 1);
-    let newMax = end + 1;
-    if(newMax <= newMin) newMax = newMin + 2;
+  jumpToStage(stageIdx) {
+    const stages = this.data?.stages || [];
+    const st = stages[stageIdx];
+    if(!st || !st.msg_count) return;
+
+    // Toggle back to full view if user clicks the already-focused stage button
+    const curBtn = document.querySelector(`.stage-step[data-stage-idx="${stageIdx}"]`);
+    if(curBtn && curBtn.classList.contains('active-focus')) {
+      this.fit('v');
+      return;
+    }
+
     const maxT = this.data?.session_end || 10;
-    newMin = Math.max(0, newMin);
-    newMax = Math.min(maxT, newMax);
+    const span = Math.max(0.05, st.end - st.start);
+    const pad = Math.max(0.04, Math.min(0.35, span * 0.12));
+    const newMin = Math.max(0, st.start - pad);
+    const newMax = Math.min(maxT, Math.max(newMin + 0.08, st.end + pad));
 
     this.zoom.v.tMin = newMin;
     this.zoom.v.tMax = newMax;
@@ -1548,13 +1575,10 @@ const app = {
     this.zoom.i.tMax = newMax;
     this.zoom.i.autoY = true;
 
-    // Highlight active stage step in stepper ribbon
-    document.querySelectorAll('.stage-step').forEach(st => {
-      const sStart = parseFloat(st.dataset.start);
-      const sEnd = parseFloat(st.dataset.end);
-      st.classList.toggle('active-focus', Math.abs(sStart - start) < 0.01 && Math.abs(sEnd - end) < 0.01);
-    });
+    this.clearStageHighlight();
+    if(curBtn) curBtn.classList.add('active-focus');
 
+    this.switchTab('signals');
     this.scheduleRender();
     document.querySelectorAll('.dropdown-menu').forEach(m => m.classList.remove('show'));
   },
@@ -1571,14 +1595,9 @@ const app = {
     this.zoom.v.tMin = tMin; this.zoom.v.tMax = tMax; this.zoom.v.autoY = true;
     this.zoom.i.tMin = tMin; this.zoom.i.tMax = tMax; this.zoom.i.autoY = true;
 
-    // Switch to Signals tab
-    document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
-    document.querySelectorAll('.tab-content').forEach(c=>c.classList.remove('active'));
-    document.querySelector('.nav-tab[data-tab="signals"]').classList.add('active');
-    document.getElementById('tab-signals').classList.add('active');
-
-    this.scheduleRender();
-    window.scrollTo({top: 180, behavior: 'smooth'});
+    this.clearStageHighlight();
+    this.switchTab('signals');
+    window.scrollTo({top: 0, behavior: 'smooth'});
     document.querySelectorAll('.dropdown-menu').forEach(m => m.classList.remove('show'));
     this.closeInspector();
   },
@@ -2000,8 +2019,9 @@ const app = {
 
     stepper.innerHTML = this.data.stages.map((st, i) => {
       const ph = this.PHASE_COL[st.name] || {text:'#38bdf8', fill:'#1a2a4a'};
+      const isEmpty = !st.msg_count;
       return `
-        <div class="stage-step" data-start="${st.start}" data-end="${st.end}" onclick="app.jumpToStage('v', ${st.start}, ${st.end})" title="${st.name} (${st.duration.toFixed(3)}s, ${st.msg_count} msgs)">
+        <div class="stage-step${isEmpty ? ' stage-empty' : ''}" data-stage-idx="${i}" data-start="${st.start}" data-end="${st.end}" onclick="app.jumpToStage(${i})" title="${st.name} (${st.duration.toFixed(3)}s, ${st.msg_count} msgs)">
           <div class="stage-step-hdr">
             <span class="stage-step-num">S${i + 1}</span>
             <span class="stage-step-dur">${st.duration.toFixed(2)}s</span>
