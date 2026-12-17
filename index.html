@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>V2G PCAP Signal & Protocol Analyzer</title>
+<link rel="stylesheet" href="./css/styles.css?v=1"/>
+</head>
+<body>
+
+<header>
+  <div class="htitle">
+    <h1>⚡ V2G PCAP Signal & Protocol Analyzer</h1>
+    <p id="tcLabel">100% Static Browser Engine · ISO 15118-2 · SLAC (0x88E1) · EXIficient.js</p>
+    <div class="nav-tabs">
+      <div class="nav-tab active" data-tab="signals">📊 Signals & Waveforms</div>
+      <div class="nav-tab" data-tab="messages">📋 Messages Timeline <span class="badge" id="badgeMsgs">0</span></div>
+      <div class="nav-tab" data-tab="sequence">🔄 Ladder Sequence</div>
+      <div class="nav-tab" data-tab="faults">⚠ Diagnostics & Faults <span class="badge" id="badgeFaults">0</span></div>
+      <div class="nav-tab" data-tab="report">📄 Executive Report</div>
+    </div>
+  </div>
+  <div class="hdr-right">
+    <div class="hdr-actions">
+      <!-- Theme Switcher -->
+      <button class="btn" id="themeBtn" onclick="app.toggleTheme()" title="Toggle Dark/Light Theme">☀️ Light</button>
+      <!-- Demo Session -->
+      <button class="btn btn-accent" onclick="app.loadDemoSession()">🧪 Load Demo Session</button>
+      <!-- Open PCAP -->
+      <label class="btn open-btn">
+        📂 Open PCAP / PCAPNG
+        <input type="file" id="pcapInput" accept=".pcap,.pcapng,.cap,.json"/>
+      </label>
+    </div>
+    <div class="file-lbl" id="fileInfo">No file loaded</div>
+  </div>
+</header>
+
+<div id="statusBar"></div>
+
+<div class="main">
+  <!-- DROP ZONE -->
+  <div class="drop-zone" id="dropZone">
+    <div class="dicon">📡</div>
+    <h2>Drop PCAP / PCAPNG capture file here or click Open PCAP</h2>
+    <p>Pure client-side decoding for ISO 15118-2 EXI (via EXIficient.js) and ISO 15118-3 SLAC (no server or VM required)</p>
+    <div class="demo-btn-row">
+      <button class="btn btn-accent" onclick="event.stopPropagation();app.loadDemoSession()">🧪 Load Realistic Demo Session</button>
+    </div>
+  </div>
+
+  <!-- RESULTS VIEW -->
+  <div id="results">
+    <!-- TOP KPI METRICS ROW -->
+    <div class="kpi-row" id="kpiRow"></div>
+
+    <!-- PROTOCOL STAGE STEPPER RIBBON (REPLACES ALL DUPLICATE BUTTONS) -->
+    <div class="stage-stepper-card" id="stageStepperCard">
+      <div class="stage-stepper-title">
+        <span>⏱ ISO 15118 Protocol Stage Sequence</span>
+      </div>
+      <div class="stage-stepper" id="stageStepper"></div>
+    </div>
+
+    <!-- TAB 1: SIGNALS & WAVEFORMS -->
+    <div class="tab-content active" id="tab-signals">
+
+      <!-- VOLTAGE CHART CARD -->
+      <div class="card">
+        <div class="card-hdr">
+          <div class="chart-hdr-left">
+            <h2>📈 Voltage Waveforms</h2>
+            <div class="live-hover-pill" id="vLivePill">Hover over graph for values</div>
+          </div>
+          <div class="chart-hdr-controls">
+            <!-- Signal Checklist Dropdown -->
+            <div class="dropdown" id="vSigDropdown">
+              <button class="dropdown-btn" onclick="app.toggleDropdown('vSig')">
+                ⚙ Active Signals (<span id="vSigCount">4</span>) <span class="caret">▾</span>
+              </button>
+              <div class="dropdown-menu" id="vSigMenu">
+                <div class="dropdown-actions">
+                  <span class="dropdown-link" onclick="app.setGraphSignals('v', true)">Select All</span>
+                  <span class="dropdown-link" onclick="app.setGraphSignals('v', false)">Clear All</span>
+                </div>
+                <div id="vSigItems"></div>
+              </div>
+            </div>
+
+            <!-- Jump to Message Dropdown -->
+            <div class="dropdown" id="vMsgDropdown">
+              <button class="dropdown-btn" onclick="app.toggleDropdown('vMsg')">
+                📋 Message ▾
+              </button>
+              <div class="dropdown-menu" id="vMsgMenu">
+                <input type="text" class="dropdown-search" placeholder="Search message..." oninput="app.filterDropdownMsgs('v', this.value)"/>
+                <div id="vMsgItems"></div>
+              </div>
+            </div>
+
+            <!-- Phase Band Mode Cycle Button -->
+            <button class="dropdown-btn" id="btnVBand" onclick="app.cycleBandMode('v')" title="Switch phase background rendering mode">
+              🏷 Bands: <b id="vBandLbl" style="color:var(--accent)">Req-Resp</b>
+            </button>
+
+            <!-- Horizontal Zoom Group -->
+            <div class="btn-group">
+              <button class="btn-sm" onclick="app.zoomIn('v')" title="Zoom In X">🔍+</button>
+              <button class="btn-sm" onclick="app.zoomOut('v')" title="Zoom Out X">🔍−</button>
+              <button class="btn-sm" onclick="app.fit('v')" title="Fit Timeline">⤢ Fit</button>
+            </div>
+
+            <!-- Vertical Scale Group -->
+            <div class="btn-group">
+              <button class="btn-sm" onclick="app.zoomInY('v')" title="Vertical Zoom In (or Scroll)">Y+</button>
+              <button class="btn-sm" onclick="app.zoomOutY('v')" title="Vertical Zoom Out (or Scroll)">Y−</button>
+              <button class="btn-sm" onclick="app.resetY('v')" title="Reset Vertical Auto-Scale">Auto Y</button>
+            </div>
+
+            <!-- Pan Group -->
+            <div class="btn-group">
+              <button class="btn-sm" onclick="app.panLeft('v')" title="Pan Left">◀</button>
+              <button class="btn-sm" onclick="app.panRight('v')" title="Pan Right">▶</button>
+            </div>
+
+            <!-- Cursor Measurement Tool -->
+            <button class="btn-sm" id="btnVDelta" onclick="app.toggleDelta('v')" title="Cursor Mode (Select A and B for time difference and signal values)">
+              📍 Cursor
+            </button>
+
+            <!-- Synchronize Zoom Toggle -->
+            <button class="btn-sm active" id="btnSyncZoom" onclick="app.toggleSyncZoom()" title="Synchronize Time Zoom between Voltage and Current">
+              🔗 Sync
+            </button>
+
+            <!-- Chart Snapshot Button -->
+            <button class="btn-sm" onclick="app.exportChartImage('vCanvas', 'voltage_chart')" title="Save Chart Image">
+              📷
+            </button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="chart-container">
+            <div class="chart-wrap" id="vWrap">
+              <canvas id="vCanvas"></canvas>
+              <canvas id="vOver" style="position:absolute;top:0;left:0"></canvas>
+              <div class="tip" id="vTip"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- CURRENT CHART CARD -->
+      <div class="card">
+        <div class="card-hdr">
+          <div class="chart-hdr-left">
+            <h2>📈 Current Waveforms</h2>
+            <div class="live-hover-pill" id="iLivePill">Hover over graph for values</div>
+          </div>
+          <div class="chart-hdr-controls">
+            <!-- Signal Checklist Dropdown -->
+            <div class="dropdown" id="iSigDropdown">
+              <button class="dropdown-btn" onclick="app.toggleDropdown('iSig')">
+                ⚙ Active Signals (<span id="iSigCount">4</span>) <span class="caret">▾</span>
+              </button>
+              <div class="dropdown-menu" id="iSigMenu">
+                <div class="dropdown-actions">
+                  <span class="dropdown-link" onclick="app.setGraphSignals('i', true)">Select All</span>
+                  <span class="dropdown-link" onclick="app.setGraphSignals('i', false)">Clear All</span>
+                </div>
+                <div id="iSigItems"></div>
+              </div>
+            </div>
+
+            <!-- Jump to Message Dropdown -->
+            <div class="dropdown" id="iMsgDropdown">
+              <button class="dropdown-btn" onclick="app.toggleDropdown('iMsg')">
+                📋 Message ▾
+              </button>
+              <div class="dropdown-menu" id="iMsgMenu">
+                <input type="text" class="dropdown-search" placeholder="Search message..." oninput="app.filterDropdownMsgs('i', this.value)"/>
+                <div id="iMsgItems"></div>
+              </div>
+            </div>
+
+            <!-- Phase Band Mode Cycle Button -->
+            <button class="dropdown-btn" id="btnIBand" onclick="app.cycleBandMode('i')" title="Switch phase background rendering mode">
+              🏷 Bands: <b id="iBandLbl" style="color:var(--accent)">Req-Resp</b>
+            </button>
+
+            <!-- Horizontal Zoom Group -->
+            <div class="btn-group">
+              <button class="btn-sm" onclick="app.zoomIn('i')" title="Zoom In X">🔍+</button>
+              <button class="btn-sm" onclick="app.zoomOut('i')" title="Zoom Out X">🔍−</button>
+              <button class="btn-sm" onclick="app.fit('i')" title="Fit Timeline">⤢ Fit</button>
+            </div>
+
+            <!-- Vertical Scale Group -->
+            <div class="btn-group">
+              <button class="btn-sm" onclick="app.zoomInY('i')" title="Vertical Zoom In (or Scroll)">Y+</button>
+              <button class="btn-sm" onclick="app.zoomOutY('i')" title="Vertical Zoom Out (or Scroll)">Y−</button>
+              <button class="btn-sm" onclick="app.resetY('i')" title="Reset Vertical Auto-Scale">Auto Y</button>
+            </div>
+
+            <!-- Pan Group -->
+            <div class="btn-group">
+              <button class="btn-sm" onclick="app.panLeft('i')" title="Pan Left">◀</button>
+              <button class="btn-sm" onclick="app.panRight('i')" title="Pan Right">▶</button>
+            </div>
+
+            <!-- Cursor Measurement Tool -->
+            <button class="btn-sm" id="btnIDelta" onclick="app.toggleDelta('i')" title="Cursor Mode (Select A and B for time difference and signal values)">
+              📍 Cursor
+            </button>
+
+            <!-- Chart Snapshot Button -->
+            <button class="btn-sm" onclick="app.exportChartImage('iCanvas', 'current_chart')" title="Save Chart Image">
+              📷
+            </button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="chart-container">
+            <div class="chart-wrap" id="iWrap">
+              <canvas id="iCanvas"></canvas>
+              <canvas id="iOver" style="position:absolute;top:0;left:0"></canvas>
+              <div class="tip" id="iTip"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SESSION STAGES TABLE -->
+      <div class="card" id="stageCard">
+        <div class="card-hdr"><h2>⏱ Session Stages Breakdown</h2></div>
+        <div class="card-body" style="padding:0;max-height:280px;overflow-y:auto">
+          <table class="tbl">
+            <thead><tr><th>#</th><th>Stage</th><th>Start (s)</th><th>End (s)</th><th>Duration</th><th>Msgs</th></tr></thead>
+            <tbody id="stageTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: MESSAGES TIMELINE -->
+    <div class="tab-content" id="tab-messages">
+      <div class="card">
+        <div class="card-hdr">
+          <h2>📋 V2G Protocol Message Sequence</h2>
+          <div class="filter-bar">
+            <input type="text" class="input-text" id="msgSearch" placeholder="Search message..." oninput="app.filterMessages()"/>
+            <select class="select" id="msgStageFilter" onchange="app.filterMessages()">
+              <option value="ALL">All Stages</option>
+              <option value="SLAC">SLAC</option>
+              <option value="SessionSetup">SessionSetup</option>
+              <option value="ServiceDiscovery">ServiceDiscovery</option>
+              <option value="ChargeParameter">ChargeParameter</option>
+              <option value="CableCheck">CableCheck</option>
+              <option value="PreCharge">PreCharge</option>
+              <option value="CurrentDemand">CurrentDemand</option>
+              <option value="SessionStop">SessionStop</option>
+            </select>
+            <select class="select" id="msgDirFilter" onchange="app.filterMessages()">
+              <option value="ALL">All Directions</option>
+              <option value="EV -> EVSE">EV ➔ EVSE (Requests)</option>
+              <option value="EVSE -> EV">EVSE ➔ EV (Responses)</option>
+            </select>
+          </div>
+        </div>
+        <div class="card-body" style="padding:0;max-height:650px;overflow-y:auto">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Time (s)</th>
+                <th>Frame</th>
+                <th>Message</th>
+                <th>Parameters</th>
+                <th>Direction</th>
+                <th>Stage</th>
+                <th>Payload</th>
+                <th>Latency (Δt)</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="msgTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: LADDER SEQUENCE -->
+    <div class="tab-content" id="tab-sequence">
+      <div class="card">
+        <div class="card-hdr">
+          <h2>🔄 Protocol Ladder Diagram (EVCC ⟷ SECC)</h2>
+        </div>
+        <div class="card-body">
+          <div class="ladder-container">
+            <div class="ladder-header">
+              <div class="ladder-col-ev">🚗 EV (EVCC)</div>
+              <div style="text-align:center;color:var(--text-muted)">Interactive Protocol Sequence</div>
+              <div class="ladder-col-secc">⚡ Charger (SECC)</div>
+            </div>
+            <div id="ladderRows"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: DIAGNOSTICS & FAULTS -->
+    <div class="tab-content" id="tab-faults">
+      <div class="card">
+        <div class="card-hdr"><h2>⚠ Automated ISO 15118-2 Compliance & Fault Diagnostics</h2></div>
+        <div class="card-body">
+          <div id="faultSummaryBanner" style="margin-bottom:14px;padding:14px;border-radius:6px"></div>
+          <table class="tbl">
+            <thead><tr><th>Severity</th><th>Type</th><th>Time (s)</th><th>Frame</th><th>Rule / Description</th></tr></thead>
+            <tbody id="faultsTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 5: EXECUTIVE REPORT -->
+    <div class="tab-content" id="tab-report">
+      <div class="report-card">
+        <div class="report-header">
+          <div class="report-title">
+            <h2 id="repTitle">ISO 15118-2 Test Report</h2>
+            <p id="repSub" style="color:var(--text-muted);font-size:.74rem;margin-top:3px"></p>
+          </div>
+          <div id="repVerdictBadge"></div>
+        </div>
+        <div class="kpi-row" id="repKpis" style="margin-bottom:20px"></div>
+        <div class="grid-2col" style="margin-bottom:20px">
+          <div>
+            <h3 style="font-size:.82rem;margin-bottom:8px">⏱ Stage Breakdown</h3>
+            <table class="tbl">
+              <thead><tr><th>Stage</th><th>Duration (s)</th><th>% of Total</th><th>Messages</th></tr></thead>
+              <tbody id="repStageTbody"></tbody>
+            </table>
+          </div>
+          <div>
+            <h3 style="font-size:.82rem;margin-bottom:8px">⚡ Key Electrical Highlights</h3>
+            <table class="tbl">
+              <thead><tr><th>Parameter</th><th>Value</th><th>Status</th></tr></thead>
+              <tbody id="repElecTbody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap">
+          <button class="btn btn-accent" onclick="app.exportHtmlReport()">📄 Export HTML Report</button>
+          <button class="btn" onclick="app.exportJson()">📥 Export JSON</button>
+          <button class="btn" onclick="app.exportCsv()">📊 Export Signals CSV</button>
+          <button class="btn" onclick="window.print()">🖨 Print / Save PDF</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- MESSAGE INSPECTOR DRAWER -->
+<div class="inspector-overlay" id="inspectorOverlay" onclick="app.closeInspector()"></div>
+<div class="inspector-drawer" id="inspectorDrawer">
+  <div class="inspector-hdr">
+    <div class="inspector-title">
+      <h3 id="insMsgName">Message</h3>
+      <div style="display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap">
+        <span class="t-phase ph-setup" id="insStageBadge">Stage</span>
+        <span class="sid-pill" id="insSidPill" style="display:none">SID: —</span>
+        <span id="insPosLbl" style="font-size:.66rem;color:var(--text-muted);font-family:monospace">0 / 0</span>
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;gap:4px">
+      <button class="btn-sm" id="insPrevBtn" onclick="app.stepInspector(-1)" title="Previous Message (←)">◀</button>
+      <button class="btn-sm" id="insNextBtn" onclick="app.stepInspector(1)" title="Next Message (→)">▶</button>
+      <button class="btn-sm" onclick="app.closeInspector()" title="Close (Esc)">✕</button>
+    </div>
+  </div>
+  <div class="inspector-field">
+    <label>Standard Description</label>
+    <div id="insDesc" style="line-height:1.4">Description</div>
+  </div>
+  <div class="inspector-meta-grid">
+    <div class="inspector-field">
+      <label>Frame & Timestamp</label>
+      <div class="val" id="insFrameTime">#0 · 0.000 s</div>
+    </div>
+    <div class="inspector-field">
+      <label>Response Latency</label>
+      <div class="val" id="insLatency">0.0 ms</div>
+    </div>
+  </div>
+  <div class="inspector-field">
+    <label>Direction & Ports</label>
+    <div id="insDirection">EV ➔ EVSE</div>
+  </div>
+  <div class="inspector-tabs">
+    <button class="btn-sm active" id="insTabTreeBtn" onclick="app.setInspectorTab('tree')">🌳 Parameter Tree</button>
+    <button class="btn-sm" id="insTabHexBtn" onclick="app.setInspectorTab('hex')">🔢 Hex / XML</button>
+    <button class="btn-sm" id="insTabFrameBtn" onclick="app.setInspectorTab('frame')">📡 Frame & Header</button>
+  </div>
+  <div class="inspector-field inspector-tree-box" id="insPaneTree">
+    <div id="insFullHexWrap" class="full-hex-box" style="display:none">
+      <div class="full-hex-hdr">
+        <span class="full-hex-title" id="insFullHexTitle">Complete Frame Hex (Header + EXI Payload)</span>
+        <div class="full-hex-legend">
+          <span class="hex-leg-hdr" id="insHexLegendHdr">■ Header (8 B)</span>
+          <span class="hex-leg-exi" id="insHexLegendBody">■ EXI Payload</span>
+        </div>
+      </div>
+      <div id="insFullHex" class="full-hex-grid"></div>
+    </div>
+    <div class="inspector-tree-hdr">
+      <label style="margin:0">Parameter Tree Hierarchy</label>
+      <div style="display:flex;gap:4px">
+        <button class="btn-sm" id="insCopyTreeBtn" onclick="app.copyInspectorTree()" title="Copy ASCII Tree">📋 Copy</button>
+        <button class="btn-sm" onclick="app.toggleAllTree(true)" title="Expand All Nodes">Expand</button>
+        <button class="btn-sm" onclick="app.toggleAllTree(false)" title="Collapse All Nodes">Collapse</button>
+      </div>
+    </div>
+    <div id="insSignals" class="v2g-tree"></div>
+  </div>
+  <div class="inspector-field inspector-tree-box" id="insPaneHex" style="display:none">
+    <div class="inspector-tree-hdr">
+      <label style="margin:0">EXI Hex Dump & Decoded XML</label>
+      <button class="btn-sm" id="insCopyHexBtn" onclick="app.copyInspectorHex()" title="Copy Hex/XML">📋 Copy</button>
+    </div>
+    <div id="insHexContent" class="v2g-tree"></div>
+  </div>
+  <div class="inspector-field inspector-tree-box" id="insPaneFrame" style="display:none">
+    <div class="inspector-tree-hdr">
+      <label style="margin:0">Transport & V2GTP Frame Details</label>
+    </div>
+    <div id="insFrameContent" class="v2g-tree"></div>
+  </div>
+  <div style="margin-top:auto;display:flex;gap:8px">
+    <button class="btn btn-accent" style="flex:1;justify-content:center" id="insZoomBtn">
+      🔍 Focus on Waveform
+    </button>
+  </div>
+</div>
+
+<script type="module" src="./js/browserBridge.js?v=3"></script>
+<script src="./js/app.js?v=3"></script>
+</body>
+</html>

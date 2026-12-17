@@ -1,0 +1,13 @@
+{
+  "name": "v2g-static-analyzer",
+  "version": "1.0.0",
+  "description": "100% browser-static V2G (ISO 15118 / DIN 70121) & SLAC PCAP analyzer powered by pure-JS PCAP/SLAC/V2GTP parsers and EXIficient.js schema-informed EXI grammars",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "exificient.js": "^0.0.5"
+  }
+}
