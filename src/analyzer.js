@@ -48,10 +48,16 @@ function detectProtocolStages(messages) {
   }
 
   const stageTimes = {};
+  let firstV2gTs = null;
+  let lastV2gTs = null;
   for (const m of messages) {
     for (const [stName, kws] of stageOrder) {
       if (kws.some((kw) => m.name.includes(kw))) {
         (stageTimes[stName] ||= []).push(m.ts);
+        if (stName !== 'SLAC') {
+          if (firstV2gTs === null || m.ts < firstV2gTs) firstV2gTs = m.ts;
+          if (lastV2gTs === null || m.ts > lastV2gTs) lastV2gTs = m.ts;
+        }
         break;
       }
     }
@@ -60,8 +66,8 @@ function detectProtocolStages(messages) {
   const stages = [];
   let prevEnd = messages[0].ts;
   for (const [stName] of stageOrder) {
-    const times = stageTimes[stName] || [];
-    if (!times.length) {
+    const allTimes = stageTimes[stName] || [];
+    if (!allTimes.length) {
       stages.push({
         name: stName,
         start: Number(prevEnd.toFixed(4)),
@@ -71,19 +77,27 @@ function detectProtocolStages(messages) {
       });
       continue;
     }
-    const start = Number(Math.max(Math.min(...times), prevEnd).toFixed(4));
-    const end = Number(Math.max(Math.max(...times), start).toFixed(4));
+    // Exclude post-V2G background HomePlug keepalive MMEs from stretching the SLAC stage over V2G stages
+    let useTimes = allTimes;
+    if (stName === 'SLAC' && firstV2gTs !== null) {
+      const preV2g = allTimes.filter((t) => t <= firstV2gTs);
+      if (preV2g.length) useTimes = preV2g;
+    }
+    const rawMin = Math.min(...useTimes);
+    const rawMax = Math.max(...useTimes);
+    const start = Number(Math.max(rawMin, prevEnd).toFixed(4));
+    const end = Number(Math.max(rawMax, start).toFixed(4));
     stages.push({
       name: stName,
       start,
       end,
       duration: Number((end - start).toFixed(4)),
-      msg_count: times.length,
+      msg_count: allTimes.length,
     });
     prevEnd = end;
   }
 
-  const sessionEnd = messages[messages.length - 1].ts;
+  const sessionEnd = lastV2gTs !== null ? lastV2gTs : messages[messages.length - 1].ts;
   for (let i = stages.length - 1; i >= 0; i -= 1) {
     if (stages[i].msg_count > 0) {
       if (stages[i].end < sessionEnd) {

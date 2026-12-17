@@ -362,3 +362,37 @@ test('decodes DIN SPEC 70121 (SAP + ContractAuthentication + ChargeParameterDisc
   assert.equal(res.messages[11].params.CalcPowerPresent_kW, 40);
   assert.equal(res.messages[11].schema, 'urn:din:70121:2012:MsgDef');
 });
+
+test('preserves V2G stage boundaries when trailing HomePlug keepalives occur after V2G stages', () => {
+  const evMac = '020000000001';
+  const evseMac = '020000000002';
+  const evIp = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+  const evseIp = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+  const sapHex = '80075D5C9B8E9A5CDBCE8C4D4C4C4E0E8C8E8C8C0C4CCE935CD9D119598040001040';
+  const setupHex = '809802013A0C040000000002';
+  const preHex = '80981022446688AACCEF112F0552050D8040';
+
+  let evSeq = 1000;
+  const addEvTcp = (hex) => {
+    const f = buildIpv6TcpV2gtp(evseMac, evMac, evIp, evseIp, 49152, 15118, evSeq, hex);
+    evSeq += 8 + hex.length / 2;
+    return f;
+  };
+
+  const pkts = [
+    { sec: 1, usec: 0,      bytes: buildEthSlac('ffffffffffff', evMac, 0x6064, [0, 0, ...fromHex('1122334455667788')]) },
+    { sec: 2, usec: 0,      bytes: addEvTcp(sapHex) },
+    { sec: 3, usec: 0,      bytes: addEvTcp(setupHex) },
+    { sec: 5, usec: 0,      bytes: addEvTcp(preHex) },
+    { sec: 12, usec: 0,     bytes: buildEthSlac(evMac, evseMac, 0xa000, [0, 0]) },
+  ];
+
+  const res = analyzePcapBuffer(wrapPcap(pkts), 'slac_keepalive.pcap', { sap: sapGrammar, iso2: iso2Grammar });
+  const byName = Object.fromEntries(res.stages.map((s) => [s.name, s]));
+  assert.equal(byName.SLAC.start, 0);
+  assert.equal(byName.SLAC.end, 0);
+  assert.equal(byName.SessionSetup.start, 1);
+  assert.equal(byName.SessionSetup.end, 2);
+  assert.equal(byName.PreCharge.start, 4);
+  assert.equal(byName.PreCharge.end, 4);
+});
