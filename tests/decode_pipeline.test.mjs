@@ -10,6 +10,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
 const sapGrammar = JSON.parse(fs.readFileSync(path.join(root, 'grammars/sap.grs.json'), 'utf8'));
 const iso2Grammar = JSON.parse(fs.readFileSync(path.join(root, 'grammars/iso2.grs.json'), 'utf8'));
+const dinGrammar = JSON.parse(fs.readFileSync(path.join(root, 'grammars/din70121.grs.json'), 'utf8'));
 
 function u16LE(n) { return [n & 0xff, (n >> 8) & 0xff]; }
 function u16BE(n) { return [(n >> 8) & 0xff, n & 0xff]; }
@@ -271,4 +272,93 @@ test('decodes DLT_NULL loopback capture (UDP SDP + SAP) without false-decoding n
   assert.equal(res.msg_count, 4);
   assert.deepEqual(res.messages.map((m) => m.name), ['SECCDiscoveryReq', 'SupportedAppProtocolReq', 'SupportedAppProtocolRes', 'V2GTP_Frame']);
   assert.match(res.warning, /urn:din:70121:2012:MsgDef/);
+});
+
+test('decodes DIN SPEC 70121 (SAP + ContractAuthentication + ChargeParameterDiscovery + CurrentDemand)', () => {
+  const evMac = '020000000001';
+  const evseMac = '020000000002';
+  const evIp = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+  const evseIp = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+
+  const sapReq = '8000dbab9371d3234b71d1b981899189d191818991d26b9b3a232b30020000080001d75726e3a69736f3a31353131383a323a323031333a4d73674465660040000080880';
+  const sapRes = '80400080';
+  const setupReq = '809a02000000000000000011d01808000000000400';
+  const paySelReq = '809a020dfc5358fd1ad04f11b2001280';
+  const authReq = '809a020dfc5358fd1ad04f10b8';
+  const authRes = '809a020dfc5358fd1ad04f10c00000';
+  const cpdReq = '809a020dfc5358fd1ad04f107191400780c0c25804460a1e806400';
+  const cpdRes = '809a020dfc5358fd1ad04f108000000400200004051828342180c55040800001818640088c143d00c0c0c0000c1432004460600a20';
+  const preReq = '809a020dfc5358fd1ad04f1151400780c142400c0c0c0080';
+  const preRes = '809a020dfc5358fd1ad04f116000408000018284801800';
+  const cdReq = '809a020dfc5358fd1ad04f10d1400a80c0c190821828480180';
+  const cdRes = '809a020dfc5358fd1ad04f10e00040800001828480181818320000c0';
+
+  let evSeq = 1000;
+  let seccSeq = 2000;
+  const evPkt = (hex) => {
+    const f = buildIpv6TcpV2gtp(evseMac, evMac, evIp, evseIp, 49152, 15118, evSeq, hex);
+    evSeq += 8 + hex.length / 2;
+    return f;
+  };
+  const seccPkt = (hex) => {
+    const f = buildIpv6TcpV2gtp(evMac, evseMac, evseIp, evIp, 15118, 49152, seccSeq, hex);
+    seccSeq += 8 + hex.length / 2;
+    return f;
+  };
+
+  const pkts = [
+    { sec: 10, usec: 0,      bytes: evPkt(sapReq) },
+    { sec: 10, usec: 10000,  bytes: seccPkt(sapRes) },
+    { sec: 10, usec: 20000,  bytes: evPkt(setupReq) },
+    { sec: 10, usec: 30000,  bytes: evPkt(paySelReq) },
+    { sec: 10, usec: 40000,  bytes: evPkt(authReq) },
+    { sec: 10, usec: 50000,  bytes: seccPkt(authRes) },
+    { sec: 10, usec: 60000,  bytes: evPkt(cpdReq) },
+    { sec: 10, usec: 70000,  bytes: seccPkt(cpdRes) },
+    { sec: 10, usec: 80000,  bytes: evPkt(preReq) },
+    { sec: 10, usec: 90000,  bytes: seccPkt(preRes) },
+    { sec: 10, usec: 100000, bytes: evPkt(cdReq) },
+    { sec: 10, usec: 110000, bytes: seccPkt(cdRes) },
+  ];
+
+  const res = analyzePcapBuffer(wrapPcap(pkts), 'din70121_session.pcap', {
+    sap: sapGrammar,
+    iso2: iso2Grammar,
+    din70121: dinGrammar,
+  });
+
+  assert.equal(res.method, 'browser_exificient_exi');
+  assert.equal(res.warning || '', '');
+  assert.equal(res.msg_count, 12);
+  assert.equal(res.msg_types.V2GTP_Frame || 0, 0);
+  assert.deepEqual(
+    res.messages.map((m) => m.name),
+    [
+      'SupportedAppProtocolReq',
+      'SupportedAppProtocolRes',
+      'SessionSetupReq',
+      'ServicePaymentSelectionReq',
+      'ContractAuthenticationReq',
+      'ContractAuthenticationRes',
+      'ChargeParameterDiscoveryReq',
+      'ChargeParameterDiscoveryRes',
+      'PreChargeReq',
+      'PreChargeRes',
+      'CurrentDemandReq',
+      'CurrentDemandRes',
+    ],
+  );
+  assert.equal(res.messages[3].stage, 'ServiceDiscovery');
+  assert.equal(res.messages[3].v2g_params.SelectedPaymentOption, 'ExternalPayment');
+  assert.equal(res.messages[5].v2g_params.EVSEProcessing, 'Finished');
+  assert.equal(res.messages[6].params.EV_MaxCurrent_A, 150);
+  assert.equal(res.messages[6].params.EV_MaxVoltage_V, 500);
+  assert.equal(res.messages[7].params.EVSE_MaxCurrent_A, 200);
+  assert.equal(res.messages[7].params.EVSE_MaxVoltage_V, 500);
+  assert.equal(res.messages[7].v2g_params.EVSEIsolationStatus, 'Valid');
+  assert.equal(res.messages[9].params.EVSE_PresentVoltage_V, 400);
+  assert.equal(res.messages[11].params.EVSE_PresentVoltage_V, 400);
+  assert.equal(res.messages[11].params.EVSE_PresentCurrent_A, 100);
+  assert.equal(res.messages[11].params.CalcPowerPresent_kW, 40);
+  assert.equal(res.messages[11].schema, 'urn:din:70121:2012:MsgDef');
 });

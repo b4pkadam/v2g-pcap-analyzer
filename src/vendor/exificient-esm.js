@@ -448,7 +448,25 @@ var AbtractEXICoder = (function () {
             throw new Error("Unknown grammar type: " + grammar.type);
         }
     };
+    AbtractEXICoder.prototype._grammarHasEE = function (grammar) {
+        for (var i = 0; i < grammar.production.length; i++) {
+            if (grammar.production[i].event === EventType.endElement) return true;
+        }
+        return false;
+    };
     AbtractEXICoder.prototype.get2ndCodeLengthForGrammar = function (grammar) {
+        if (grammar.type === GrammarType.firstStartTagContent && !this.isStrict) {
+            var cnt5 = (this._grammarHasEE(grammar) ? 0 : 1) + 6;
+            return this.getCodeLength(cnt5);
+        }
+        if (grammar.type === GrammarType.startTagContent && !this.isStrict) {
+            var cnt6 = (this._grammarHasEE(grammar) ? 0 : 1) + 4;
+            return this.getCodeLength(cnt6);
+        }
+        if (grammar.type === GrammarType.elementContent && !this.isStrict) {
+            var cnt7 = (this._grammarHasEE(grammar) ? 0 : 1) + 2;
+            return this.getCodeLength(cnt7);
+        }
         if (grammar.type === GrammarType.builtInStartTagContent) {
             // --> second level EE, AT(*), NS?, SC?, SE(*), CH, ER?, [CM?, PI?]
             // 4 options
@@ -506,6 +524,39 @@ var AbtractEXICoder = (function () {
         }
     };
     AbtractEXICoder.prototype.get2ndEvent = function (grammar, ec2) {
+        if (grammar.type === GrammarType.firstStartTagContent && !this.isStrict) {
+            var d5 = this._grammarHasEE(grammar) ? 1 : 0;
+            switch (ec2 + d5) {
+                case 0: return EventType.endElement;
+                case 1: return 98; // AT(xsi:type)
+                case 2: return 99; // AT(xsi:nil)
+                case 3: return EventType.attributeGeneric;
+                case 4: return EventType.attributeGeneric;
+                case 5: return EventType.startElementGeneric;
+                case 6: return EventType.charactersGeneric;
+                default: throw new Error("Unsupported 1stStartTag ec2=" + ec2);
+            }
+        }
+        if (grammar.type === GrammarType.startTagContent && !this.isStrict) {
+            var d6 = this._grammarHasEE(grammar) ? 1 : 0;
+            switch (ec2 + d6) {
+                case 0: return EventType.endElement;
+                case 1: return EventType.attributeGeneric;
+                case 2: return EventType.attributeGeneric;
+                case 3: return EventType.startElementGeneric;
+                case 4: return EventType.charactersGeneric;
+                default: throw new Error("Unsupported StartTag ec2=" + ec2);
+            }
+        }
+        if (grammar.type === GrammarType.elementContent && !this.isStrict) {
+            var d7 = this._grammarHasEE(grammar) ? 1 : 0;
+            switch (ec2 + d7) {
+                case 0: return EventType.endElement;
+                case 1: return EventType.startElementGeneric;
+                case 2: return EventType.charactersGeneric;
+                default: throw new Error("Unsupported Element ec2=" + ec2);
+            }
+        }
         if (grammar.type === GrammarType.builtInStartTagContent) {
             // --> second level EE, AT(*), NS?, SC?, SE(*), CH, ER?, [CM?, PI?]
             // 4 options
@@ -1170,6 +1221,24 @@ var EXIDecoder = (function (_super) {
                 }
             }
             // (function(){})("\t" + "Event Production " + prod.event);
+            if (event_1 === 98) {
+                var castQN = this.decodeQName();
+                for (var ci2 = 0; ci2 < this.eventHandler.length; ci2++) {
+                    this.eventHandler[ci2].attribute("http://www.w3.org/2001/XMLSchema-instance", "type", castQN.localName);
+                }
+                if (castQN.globalTypeGrammarID !== undefined) {
+                    grammar = this.grammars.grs.grammar[castQN.globalTypeGrammarID];
+                    continue;
+                }
+                throw new Error("Missing globalTypeGrammarID for cast type " + castQN.localName);
+            }
+            if (event_1 === 99) {
+                var nilV = this.bitStream.decodeNBitUnsignedInteger(1, this.isByteAligned) !== 0;
+                for (var ni2 = 0; ni2 < this.eventHandler.length; ni2++) {
+                    this.eventHandler[ni2].attribute("http://www.w3.org/2001/XMLSchema-instance", "nil", String(nilV));
+                }
+                continue;
+            }
             switch (event_1) {
                 case EventType.startDocument:
                     (function(){})("> SD");

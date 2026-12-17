@@ -11,7 +11,7 @@
 <header>
   <div class="htitle">
     <h1>⚡ V2G PCAP Signal & Protocol Analyzer</h1>
-    <p id="tcLabel">100% Static Browser Engine · ISO 15118-2 · SLAC (0x88E1) · EXIficient.js</p>
+    <p id="tcLabel">100% Static Browser Engine · DIN 70121 · ISO 15118-2 · SLAC (0x88E1) · EXIficient.js</p>
     <div class="nav-tabs">
       <div class="nav-tab active" data-tab="signals">📊 Signals & Waveforms</div>
       <div class="nav-tab" data-tab="messages">📋 Messages Timeline <span class="badge" id="badgeMsgs">0</span></div>
@@ -24,8 +24,6 @@
     <div class="hdr-actions">
       <!-- Theme Switcher -->
       <button class="btn" id="themeBtn" onclick="app.toggleTheme()" title="Toggle Dark/Light Theme">☀️ Light</button>
-      <!-- Demo Session -->
-      <button class="btn btn-accent" onclick="app.loadDemoSession()">🧪 Load Demo Session</button>
       <!-- Open PCAP -->
       <label class="btn open-btn">
         📂 Open PCAP / PCAPNG
@@ -43,7 +41,7 @@
   <div class="drop-zone" id="dropZone">
     <div class="dicon">📡</div>
     <h2>Drop PCAP / PCAPNG capture file here or click Open PCAP</h2>
-    <p>Pure client-side decoding for ISO 15118-2 EXI (via EXIficient.js) and ISO 15118-3 SLAC (no server or VM required)</p>
+    <p>Pure client-side decoding for DIN 70121 &amp; ISO 15118-2 EXI (via EXIficient.js) and ISO 15118-3 SLAC (no server or VM required)</p>
     <div class="demo-btn-row">
       <button class="btn btn-accent" onclick="event.stopPropagation();app.loadDemoSession()">🧪 Load Realistic Demo Session</button>
     </div>
@@ -443,7 +441,7 @@
   </div>
 </div>
 
-<script type="module" src="./js/browserBridge.js?v=5"></script>
-<script src="./js/app.js?v=5"></script>
+<script type="module" src="./js/browserBridge.js?v=7"></script>
+<script src="./js/app.js?v=7"></script>
 </body>
 </html>

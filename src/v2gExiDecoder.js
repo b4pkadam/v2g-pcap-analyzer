@@ -1,5 +1,5 @@
 /**
- * Browser V2GTP + EXIficient.js decoder for SAP and ISO 15118-2 EXI payloads.
+ * Browser V2GTP + EXIficient.js decoder for SAP, ISO 15118-2, and DIN SPEC 70121 EXI payloads.
  * Produces structured XML, V2G parameter maps, hierarchical trees with EXI byte offsets,
  * and message-scoped physical signals.
  */
@@ -18,10 +18,14 @@ export const V2G_ALLOWED_SIGNALS = {
   ServiceDiscoveryRes: new Set(),
   ServiceDetailReq: new Set(),
   ServiceDetailRes: new Set(),
+  ServicePaymentSelectionReq: new Set(),
+  ServicePaymentSelectionRes: new Set(),
   PaymentServiceSelectionReq: new Set(),
   PaymentServiceSelectionRes: new Set(),
   PaymentDetailsReq: new Set(),
   PaymentDetailsRes: new Set(),
+  ContractAuthenticationReq: new Set(),
+  ContractAuthenticationRes: new Set(),
   AuthorizationReq: new Set(),
   AuthorizationRes: new Set(),
   ChargeParameterDiscoveryReq: new Set(['EV_MaxVoltage_V', 'EV_MaxCurrent_A', 'EV_MaxPower_kW', 'EV_PresentSOC_percent', 'EV_RESS_SOC_percent']),
@@ -53,8 +57,12 @@ export const V2G_MSG_DESCRIPTIONS = {
   SessionSetupRes: 'EVSE creates session and assigns unique SessionID.',
   ServiceDiscoveryReq: 'EV queries available charging services and payment options.',
   ServiceDiscoveryRes: 'EVSE provides list of supported energy transfer services and pricing models.',
+  ServicePaymentSelectionReq: 'EV selects payment option and requested charging service ID (DIN 70121).',
+  ServicePaymentSelectionRes: 'EVSE confirms payment option and service selection (DIN 70121).',
   PaymentServiceSelectionReq: 'EV selects payment method (Contract or External Identification).',
   PaymentServiceSelectionRes: 'EVSE confirms payment selection.',
+  ContractAuthenticationReq: 'EV initiates contract/EIM authentication check with EVSE (DIN 70121).',
+  ContractAuthenticationRes: 'EVSE reports authentication result and EVSEProcessing status (DIN 70121).',
   AuthorizationReq: 'EV presents RFID/EIM or Plug&Charge digital certificate for validation.',
   AuthorizationRes: 'EVSE confirms authorization and EVSEProcessing status.',
   ChargeParameterDiscoveryReq: 'EV communicates battery limits, capacity, and target energy request.',
@@ -349,9 +357,10 @@ function decodeSdpPdu(pdu, fullHex, hdrNode) {
 }
 
 export class BrowserV2gDecoder {
-  constructor(sapGrammarJson, iso2GrammarJson) {
+  constructor(sapGrammarJson, iso2GrammarJson, dinGrammarJson = null) {
     this.sapGrammars = sapGrammarJson ? Grammars.fromJson(sapGrammarJson) : null;
     this.iso2Grammars = iso2GrammarJson ? Grammars.fromJson(iso2GrammarJson) : null;
+    this.dinGrammars = dinGrammarJson ? Grammars.fromJson(dinGrammarJson) : null;
   }
 
   _tryDecode(grammars, exiBytes, schemaLabel, strict = false) {
@@ -376,8 +385,9 @@ export class BrowserV2gDecoder {
 
     let decoded = null;
     const decodeErrors = [];
-    if (opts.skipIso2Reason) {
-      decodeErrors.push(opts.skipIso2Reason);
+    const skipReason = opts.skipReason || opts.skipIso2Reason;
+    if (skipReason) {
+      decodeErrors.push(skipReason);
     } else if (exiBytes.length > 0 && (pdu.payloadType === 0x8001 || pdu.payloadType === 0x8004)) {
       // Strip optional 4-byte "$EXI" cookie header (0x24 0x45 0x58 0x49) if present
       const exiStream =
@@ -389,23 +399,50 @@ export class BrowserV2gDecoder {
           ? exiBytes.subarray(4)
           : exiBytes;
 
-      // Heuristic: SAP payloads start cleanly with SAP grammar (especially short frames or byte[1] in {0x00, 0x07, 0x40})
+      // Heuristic: SAP payloads start cleanly with SAP grammar (short frames or byte[1] in {0x00, 0x07, 0x40})
       const sapHint =
         exiStream.length < 48 ||
         exiStream[1] === 0x00 ||
         exiStream[1] === 0x07 ||
         exiStream[1] === 0x40;
-      const schemaOrder = sapHint
-        ? [
-            [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
-            [this.iso2Grammars, 'urn:iso:15118:2:2013:MsgDef'],
-          ]
-        : [
-            [this.iso2Grammars, 'urn:iso:15118:2:2013:MsgDef'],
-            [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
-          ];
+
+      let schemaOrder;
+      if (opts.schemaHint === 'din70121') {
+        schemaOrder = sapHint
+          ? [
+              [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
+              [this.dinGrammars, 'urn:din:70121:2012:MsgDef'],
+            ]
+          : [
+              [this.dinGrammars, 'urn:din:70121:2012:MsgDef'],
+              [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
+            ];
+      } else if (opts.schemaHint === 'iso2') {
+        schemaOrder = sapHint
+          ? [
+              [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
+              [this.iso2Grammars, 'urn:iso:15118:2:2013:MsgDef'],
+            ]
+          : [
+              [this.iso2Grammars, 'urn:iso:15118:2:2013:MsgDef'],
+              [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
+            ];
+      } else {
+        schemaOrder = sapHint
+          ? [
+              [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
+              [this.iso2Grammars, 'urn:iso:15118:2:2013:MsgDef'],
+              [this.dinGrammars, 'urn:din:70121:2012:MsgDef'],
+            ]
+          : [
+              [this.iso2Grammars, 'urn:iso:15118:2:2013:MsgDef'],
+              [this.dinGrammars, 'urn:din:70121:2012:MsgDef'],
+              [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
+            ];
+      }
 
       for (const [grs, label] of schemaOrder) {
+        if (!grs) continue;
         // Real chargers / OpenV2G predominantly use default (strict=false); try strict=false then strict=true
         for (const strictMode of [false, true]) {
           try {
@@ -498,7 +535,7 @@ export class BrowserV2gDecoder {
       frame: frameNo,
       ts: Math.round(tsRel * 1e6) / 1e6,
       name: msgName,
-      desc: V2G_MSG_DESCRIPTIONS[msgName] || `ISO 15118-2 ${msgName} frame.`,
+      desc: V2G_MSG_DESCRIPTIONS[msgName] || `${decoded.schemaLabel.includes('din:70121') ? 'DIN 70121' : 'ISO 15118-2'} ${msgName} frame.`,
       direction,
       stage: determineMsgStage(msgName),
       sport,
@@ -506,7 +543,7 @@ export class BrowserV2gDecoder {
       payload_bytes: payloadLen,
       session_id: flatParams.SessionID || '',
       schema: decoded.schemaLabel,
-      validation: 'EXIficient.js Strict Schema',
+      validation: decoded.strict ? 'EXIficient.js Strict Schema' : 'EXIficient.js Default Schema',
       full_hex: fullHex,
       header_len: 8,
       payload_label: 'EXI Payload',
@@ -529,8 +566,8 @@ export function determineMsgStage(msgName) {
   if (m.includes('currentdemand') || m.includes('chargeloop') || m.includes('metering') || m.includes('chargingstatus') || m.includes('powerdelivery')) return 'CurrentDemand';
   if (m.includes('precharge')) return 'PreCharge';
   if (m.includes('cablecheck')) return 'CableCheck';
+  if (m.includes('servicediscovery') || m.includes('servicedetail') || m.includes('serviceselection') || m.includes('servicepaymentselection') || m.includes('paymentserviceselection')) return 'ServiceDiscovery';
   if (m.includes('chargeparameter') || m.includes('scheduleexchange') || m.includes('payment') || m.includes('auth') || m.includes('cert')) return 'ChargeParameter';
-  if (m.includes('servicediscovery') || m.includes('servicedetail') || m.includes('serviceselection')) return 'ServiceDiscovery';
   if (m.includes('sessionsetup') || m.includes('supportedappprotocol') || m.includes('seccdiscovery')) return 'SessionSetup';
   return 'Other';
 }

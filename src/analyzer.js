@@ -31,8 +31,8 @@ function detectProtocolStages(messages) {
   if (!messages.length) return [];
   let stageOrder = [
     ['SessionSetup', ['SECCDiscovery', 'SupportedAppProtocol', 'SessionSetup']],
-    ['ServiceDiscovery', ['ServiceDiscovery', 'ServiceDetail', 'ServiceSelection']],
-    ['ChargeParameter', ['PaymentServiceSelection', 'PaymentDetails', 'Authorization', 'Certificate', 'ChargeParameterDiscovery', 'ScheduleExchange']],
+    ['ServiceDiscovery', ['ServiceDiscovery', 'ServiceDetail', 'ServiceSelection', 'ServicePaymentSelection', 'PaymentServiceSelection']],
+    ['ChargeParameter', ['PaymentDetails', 'ContractAuthentication', 'Authorization', 'Certificate', 'ChargeParameterDiscovery', 'ScheduleExchange']],
     ['CableCheck', ['CableCheck']],
     ['PreCharge', ['PreCharge']],
     ['CurrentDemand', ['PowerDelivery', 'CurrentDemand', 'ChargeLoop', 'ChargingStatus', 'MeteringReceipt']],
@@ -192,7 +192,7 @@ export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
   const { slacRawFrames, v2gtpFrames, hasTlsRecords } = extractProtocolFrames(parsed);
   const slacRes = decodeSlacFrames(slacRawFrames);
 
-  const v2gDecoder = new BrowserV2gDecoder(grammars.sap || null, grammars.iso2 || null);
+  const v2gDecoder = new BrowserV2gDecoder(grammars.sap || null, grammars.iso2 || null, grammars.din70121 || null);
   const sortedV2gtp = [...v2gtpFrames].sort((a, b) => (a.tsRel - b.tsRel) || (a.frameNo - b.frameNo));
 
   // Decode V2GTP PDUs sequentially so SAP schema selection governs subsequent frames
@@ -202,12 +202,25 @@ export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
   let sdpRequestsTls = false;
   const v2gMessages = [];
 
+  const isDinNs = (ns) => ns.includes('din:70121') || ns.includes('15118:2:2010');
+  const isIso2Ns = (ns) => ns.includes('15118:2:2013');
+
   for (const pdu of sortedV2gtp) {
-    const skipIso2 = negotiatedNs && !negotiatedNs.includes('15118:2:2013');
-    const msg = v2gDecoder.decodeV2gtpPdu(
-      pdu,
-      skipIso2 ? { skipIso2Reason: `Negotiated ${negotiatedNs} (not in ISO 15118-2 grammar)` } : {},
-    );
+    let decodeOpts = {};
+    if (negotiatedNs) {
+      if (isDinNs(negotiatedNs)) {
+        decodeOpts = grammars.din70121
+          ? { schemaHint: 'din70121' }
+          : { skipReason: `Negotiated ${negotiatedNs} (DIN 70121 grammar not loaded)` };
+      } else if (isIso2Ns(negotiatedNs)) {
+        decodeOpts = grammars.iso2
+          ? { schemaHint: 'iso2' }
+          : { skipReason: `Negotiated ${negotiatedNs} (ISO 15118-2 grammar not loaded)` };
+      } else {
+        decodeOpts = { skipReason: `Negotiated ${negotiatedNs} (not in static DIN 70121 / ISO 15118-2 bundle)` };
+      }
+    }
+    const msg = v2gDecoder.decodeV2gtpPdu(pdu, decodeOpts);
     v2gMessages.push(msg);
 
     if (msg.name === 'SupportedAppProtocolReq') {
@@ -286,13 +299,17 @@ export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
           ? 'browser_sdp'
           : 'browser_v2gtp_fallback';
 
+  const negotiatedSupported =
+    !negotiatedNs ||
+    (isIso2Ns(negotiatedNs) && !!grammars.iso2) ||
+    (isDinNs(negotiatedNs) && !!grammars.din70121);
   let warning = '';
   if (!hasV2gExiDecoded && (hasTlsRecords || sdpRequestsTls) && !hasV2gtpFailed) {
     warning = 'TLS-encrypted V2G session detected (SLAC + SDP decoded; SAP/V2G are inside TLS and require TLS keys).';
-  } else if (hasV2gtpFailed && negotiatedNs && !negotiatedNs.includes('15118:2:2013')) {
-    warning = `SLAC/SDP/SAP decoded — negotiated ${negotiatedNs} (DIN 70121 / ISO 15118-20 grammar not yet in static bundle).`;
+  } else if (hasV2gtpFailed && negotiatedNs && !negotiatedSupported) {
+    warning = `SLAC/SDP/SAP decoded — negotiated ${negotiatedNs} (schema not loaded in static bundle).`;
   } else if (hasV2gtpFailed) {
-    warning = 'Some V2GTP EXI frames could not decode against ISO 15118-2/SAP grammars — click a V2GTP_Frame row to inspect DecodeError.';
+    warning = 'Some V2GTP EXI frames could not decode against DIN 70121 / ISO 15118-2 / SAP grammars — click a V2GTP_Frame row to inspect DecodeError.';
   }
 
   return {

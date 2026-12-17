@@ -8,7 +8,7 @@ An interactive, browser-based analysis tool for Electric Vehicle (EV) charging c
 
 The V2G PCAP Analyzer enables engineers to inspect, decode, visualize, and troubleshoot EV charging communication directly in their browser.
 
-It supports ISO 15118-2 EXI message decoding and ISO 15118-3 SLAC (HomePlug Green PHY) analysis, helping engineers understand communication between the Electric Vehicle Communication Controller (EVCC) and Supply Equipment Communication Controller (SECC).
+It supports DIN SPEC 70121 EXI, ISO 15118-2 EXI message decoding, and ISO 15118-3 SLAC (HomePlug Green PHY) analysis, helping engineers understand communication between the Electric Vehicle Communication Controller (EVCC) and Supply Equipment Communication Controller (SECC).
 
 The application uses a fully client-side architecture, requiring no backend server or virtual machine.
 
@@ -20,8 +20,8 @@ The application uses a fully client-side architecture, requiring no backend serv
 - Inspect frame timestamps, directions, headers, and payloads.
 - Examine complete frame hex data.
 
-### 2. ISO 15118 Protocol Decoding
-- ISO 15118-2 EXI message decoding using EXIficient.js.
+### 2. DIN 70121 & ISO 15118-2 Protocol Decoding
+- DIN SPEC 70121 (`urn:din:70121:2012:MsgDef`) and ISO 15118-2 EXI message decoding using EXIficient.js (`grammars/din70121.grs.json`, `grammars/iso2.grs.json`, `grammars/sap.grs.json`).
 - Decoded XML and structured parameter tree.
 - Message identification and parameter inspection.
 - EVCC-to-SECC communication analysis.
@@ -66,6 +66,7 @@ The application uses a fully client-side architecture, requiring no backend serv
 - CSS3
 - EXIficient.js
 - PCAP / PCAPNG processing
+- DIN SPEC 70121
 - ISO 15118-2
 - ISO 15118-3 / SLAC
 - Interactive data visualization
