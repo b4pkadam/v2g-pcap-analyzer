@@ -4,7 +4,7 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
 <title>V2G PCAP Signal & Protocol Analyzer</title>
-<link rel="stylesheet" href="./css/styles.css?v=1"/>
+<link rel="stylesheet" href="./css/styles.css?v=2"/>
 </head>
 <body>
 
@@ -30,11 +30,12 @@
         <input type="file" id="pcapInput" accept=".pcap,.pcapng,.cap,.json"/>
       </label>
     </div>
-    <div class="file-lbl" id="fileInfo">No file loaded</div>
+    <div class="hdr-status-row">
+      <span id="statusBar"></span>
+      <span class="file-lbl" id="fileInfo">No file loaded</span>
+    </div>
   </div>
 </header>
-
-<div id="statusBar"></div>
 
 <div class="main">
   <!-- DROP ZONE -->
@@ -52,11 +53,9 @@
     <!-- TOP KPI METRICS ROW -->
     <div class="kpi-row" id="kpiRow"></div>
 
-    <!-- PROTOCOL STAGE STEPPER RIBBON (REPLACES ALL DUPLICATE BUTTONS) -->
+    <!-- PROTOCOL STAGE STEPPER RIBBON -->
     <div class="stage-stepper-card" id="stageStepperCard">
-      <div class="stage-stepper-title">
-        <span>⏱ ISO 15118 Protocol Stage Sequence</span>
-      </div>
+      <span class="stage-stepper-title">⏱ Stages</span>
       <div class="stage-stepper" id="stageStepper"></div>
     </div>
 
@@ -64,17 +63,17 @@
     <div class="tab-content active" id="tab-signals">
 
       <!-- VOLTAGE CHART CARD -->
-      <div class="card">
+      <div class="card chart-card">
         <div class="card-hdr">
           <div class="chart-hdr-left">
-            <h2>📈 Voltage Waveforms</h2>
-            <div class="live-hover-pill" id="vLivePill">Hover over graph for values</div>
+            <h2>📈 Voltage</h2>
+            <div class="live-hover-pill" id="vLivePill">Hover for values</div>
           </div>
           <div class="chart-hdr-controls">
             <!-- Signal Checklist Dropdown -->
             <div class="dropdown" id="vSigDropdown">
-              <button class="dropdown-btn" onclick="app.toggleDropdown('vSig')">
-                ⚙ Active Signals (<span id="vSigCount">4</span>) <span class="caret">▾</span>
+              <button class="dropdown-btn" onclick="app.toggleDropdown('vSig')" title="Select Voltage Signals">
+                ⚙ Signals (<span id="vSigCount">4</span>) <span class="caret">▾</span>
               </button>
               <div class="dropdown-menu" id="vSigMenu">
                 <div class="dropdown-actions">
@@ -87,8 +86,8 @@
 
             <!-- Jump to Message Dropdown -->
             <div class="dropdown" id="vMsgDropdown">
-              <button class="dropdown-btn" onclick="app.toggleDropdown('vMsg')">
-                📋 Message ▾
+              <button class="dropdown-btn" onclick="app.toggleDropdown('vMsg')" title="Jump to V2G Message">
+                📋 Msg ▾
               </button>
               <div class="dropdown-menu" id="vMsgMenu">
                 <input type="text" class="dropdown-search" placeholder="Search message..." oninput="app.filterDropdownMsgs('v', this.value)"/>
@@ -98,7 +97,7 @@
 
             <!-- Phase Band Mode Cycle Button -->
             <button class="dropdown-btn" id="btnVBand" onclick="app.cycleBandMode('v')" title="Switch phase background rendering mode">
-              🏷 Bands: <b id="vBandLbl" style="color:var(--accent)">Req-Resp</b>
+              🏷 <b id="vBandLbl" style="color:var(--accent)">Req-Resp</b>
             </button>
 
             <!-- Horizontal Zoom Group -->
@@ -112,7 +111,7 @@
             <div class="btn-group">
               <button class="btn-sm" onclick="app.zoomInY('v')" title="Vertical Zoom In (or Scroll)">Y+</button>
               <button class="btn-sm" onclick="app.zoomOutY('v')" title="Vertical Zoom Out (or Scroll)">Y−</button>
-              <button class="btn-sm" onclick="app.resetY('v')" title="Reset Vertical Auto-Scale">Auto Y</button>
+              <button class="btn-sm" onclick="app.resetY('v')" title="Reset Vertical Auto-Scale">Auto</button>
             </div>
 
             <!-- Pan Group -->
@@ -149,17 +148,17 @@
       </div>
 
       <!-- CURRENT CHART CARD -->
-      <div class="card">
+      <div class="card chart-card">
         <div class="card-hdr">
           <div class="chart-hdr-left">
-            <h2>📈 Current Waveforms</h2>
-            <div class="live-hover-pill" id="iLivePill">Hover over graph for values</div>
+            <h2>📈 Current</h2>
+            <div class="live-hover-pill" id="iLivePill">Hover for values</div>
           </div>
           <div class="chart-hdr-controls">
             <!-- Signal Checklist Dropdown -->
             <div class="dropdown" id="iSigDropdown">
-              <button class="dropdown-btn" onclick="app.toggleDropdown('iSig')">
-                ⚙ Active Signals (<span id="iSigCount">4</span>) <span class="caret">▾</span>
+              <button class="dropdown-btn" onclick="app.toggleDropdown('iSig')" title="Select Current Signals">
+                ⚙ Signals (<span id="iSigCount">4</span>) <span class="caret">▾</span>
               </button>
               <div class="dropdown-menu" id="iSigMenu">
                 <div class="dropdown-actions">
@@ -172,8 +171,8 @@
 
             <!-- Jump to Message Dropdown -->
             <div class="dropdown" id="iMsgDropdown">
-              <button class="dropdown-btn" onclick="app.toggleDropdown('iMsg')">
-                📋 Message ▾
+              <button class="dropdown-btn" onclick="app.toggleDropdown('iMsg')" title="Jump to V2G Message">
+                📋 Msg ▾
               </button>
               <div class="dropdown-menu" id="iMsgMenu">
                 <input type="text" class="dropdown-search" placeholder="Search message..." oninput="app.filterDropdownMsgs('i', this.value)"/>
@@ -183,7 +182,7 @@
 
             <!-- Phase Band Mode Cycle Button -->
             <button class="dropdown-btn" id="btnIBand" onclick="app.cycleBandMode('i')" title="Switch phase background rendering mode">
-              🏷 Bands: <b id="iBandLbl" style="color:var(--accent)">Req-Resp</b>
+              🏷 <b id="iBandLbl" style="color:var(--accent)">Req-Resp</b>
             </button>
 
             <!-- Horizontal Zoom Group -->
@@ -197,7 +196,7 @@
             <div class="btn-group">
               <button class="btn-sm" onclick="app.zoomInY('i')" title="Vertical Zoom In (or Scroll)">Y+</button>
               <button class="btn-sm" onclick="app.zoomOutY('i')" title="Vertical Zoom Out (or Scroll)">Y−</button>
-              <button class="btn-sm" onclick="app.resetY('i')" title="Reset Vertical Auto-Scale">Auto Y</button>
+              <button class="btn-sm" onclick="app.resetY('i')" title="Reset Vertical Auto-Scale">Auto</button>
             </div>
 
             <!-- Pan Group -->
@@ -446,7 +445,7 @@
   </div>
 </div>
 
-<script type="module" src="./js/browserBridge.js?v=8"></script>
-<script src="./js/app.js?v=8"></script>
+<script type="module" src="./js/browserBridge.js?v=9"></script>
+<script src="./js/app.js?v=9"></script>
 </body>
 </html>

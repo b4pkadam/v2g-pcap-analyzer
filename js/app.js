@@ -1118,7 +1118,7 @@ const app = {
       const unit = dKey === 'v' ? 'V' : 'A';
       const pill = document.getElementById(`${dKey}LivePill`);
       if(pill) {
-        pill.innerHTML = `t = <b>${t.toFixed(3)}s</b> | Actual: <b>${valAct !== null ? valAct.toFixed(1) + unit : '—'}</b> | Target: <b>${valTgt !== null ? valTgt.toFixed(1) + unit : '—'}</b>`;
+        pill.innerHTML = `t=<b>${t.toFixed(3)}s</b> | Act:<b>${valAct !== null ? valAct.toFixed(1) + unit : '—'}</b> | Tgt:<b>${valTgt !== null ? valTgt.toFixed(1) + unit : '—'}</b>`;
       }
 
       // Tooltip HTML
@@ -2004,10 +2004,10 @@ const app = {
         <div class="stage-step" data-start="${st.start}" data-end="${st.end}" onclick="app.jumpToStage('v', ${st.start}, ${st.end})" title="${st.name} (${st.duration.toFixed(3)}s, ${st.msg_count} msgs)">
           <div class="stage-step-hdr">
             <span class="stage-step-num">S${i + 1}</span>
-            <span class="stage-step-dur">${st.duration.toFixed(3)}s</span>
+            <span class="stage-step-dur">${st.duration.toFixed(2)}s</span>
+            <span class="stage-step-msgs">${st.msg_count}m</span>
           </div>
           <div class="stage-step-name" style="color:${ph.text}">${st.name}</div>
-          <div class="stage-step-msgs">${st.msg_count} msgs</div>
         </div>
       `;
     }).join('');
@@ -2132,9 +2132,11 @@ const app = {
 
     document.getElementById('kpiRow').innerHTML = kpis.map(k => `
       <div class="kpi">
-        <div class="kpi-v" style="color:${k.c}">${k.v}<span style="font-size:.56rem;opacity:.7"> ${k.u}</span></div>
+        <div class="kpi-top">
+          <div class="kpi-v" style="color:${k.c}">${k.v}<span style="font-size:.54rem;opacity:.7">${k.u ? ' ' + k.u : ''}</span></div>
+          ${k.s ? `<div class="kpi-s">${k.s}</div>` : ''}
+        </div>
         <div class="kpi-l">${k.l}</div>
-        ${k.s ? `<div class="kpi-s">${k.s}</div>` : ''}
       </div>
     `).join('');
 
