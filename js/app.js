@@ -21,6 +21,7 @@ const app = {
 
   PHASE_COL: {
     SLAC:             {fill:'#0f293a',text:'#22d3ee',cls:'ph-slac'},
+    TLS:              {fill:'#2d1a40',text:'#c084fc',cls:'ph-tls'},
     SessionSetup:     {fill:'#1a2a4a',text:'#818cf8',cls:'ph-setup'},
     ServiceDiscovery: {fill:'#0f2a1a',text:'#2dd4bf',cls:'ph-discovery'},
     ChargeParameter:  {fill:'#2a1020',text:'#f472b6',cls:'ph-chargeparam'},
@@ -37,6 +38,12 @@ const app = {
       reqBgLight: 'rgba(165, 243, 252, 0.36)', resBgLight: 'rgba(153, 246, 228, 0.36)',
       reqTxtDark: 'rgba(103, 232, 249, 0.32)', resTxtDark: 'rgba(94, 234, 212, 0.32)',
       reqTxtLight: 'rgba(14, 116, 144, 0.34)', resTxtLight: 'rgba(15, 118, 110, 0.34)',
+    },
+    TLS: {
+      reqBgDark: 'rgba(192, 132, 252, 0.13)', resBgDark: 'rgba(168, 85, 247, 0.15)',
+      reqBgLight: 'rgba(233, 213, 255, 0.42)', resBgLight: 'rgba(216, 180, 254, 0.42)',
+      reqTxtDark: 'rgba(216, 180, 254, 0.32)', resTxtDark: 'rgba(192, 132, 252, 0.32)',
+      reqTxtLight: 'rgba(107, 33, 168, 0.34)', resTxtLight: 'rgba(126, 34, 206, 0.34)',
     },
     SessionSetup: {
       reqBgDark: 'rgba(99, 102, 241, 0.13)',  resBgDark: 'rgba(139, 92, 246, 0.15)',
@@ -150,6 +157,67 @@ const app = {
       else if(e.key === 'ArrowLeft') { e.preventDefault(); this.stepInspector(-1); }
       else if(e.key === 'ArrowRight') { e.preventDefault(); this.stepInspector(1); }
     });
+    this.setupHexResizer();
+  },
+
+  applyHexPaneHeight(px) {
+    const el = document.getElementById('insFullHex');
+    if(!el) return;
+    const clamped = Math.max(44, Math.min(460, Math.round(px)));
+    el.style.height = `${clamped}px`;
+    this.hexPaneHeight = clamped;
+    try { localStorage.setItem('v2g_hex_pane_h', String(clamped)); } catch {}
+  },
+
+  setupHexResizer() {
+    const handle = document.getElementById('insHexResizer');
+    const hexEl = document.getElementById('insFullHex');
+    const pane = document.getElementById('insPaneTree');
+    if(!handle || !hexEl || !pane) return;
+
+    // Restore persisted height (default 120px)
+    let saved = 120;
+    try {
+      const raw = Number(localStorage.getItem('v2g_hex_pane_h'));
+      if(raw >= 44 && raw <= 460) saved = raw;
+    } catch {}
+    hexEl.style.height = `${saved}px`;
+    this.hexPaneHeight = saved;
+
+    let dragging = false;
+    let startY = 0;
+    let startH = 0;
+
+    const onMove = (clientY) => {
+      if(!dragging) return;
+      const maxH = Math.max(120, Math.floor((pane.clientHeight || 500) * 0.65));
+      const nextH = Math.max(44, Math.min(maxH, startH + (clientY - startY)));
+      hexEl.style.height = `${nextH}px`;
+      this.hexPaneHeight = nextH;
+    };
+    const onStop = () => {
+      if(!dragging) return;
+      dragging = false;
+      handle.classList.remove('dragging');
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      try { localStorage.setItem('v2g_hex_pane_h', String(this.hexPaneHeight)); } catch {}
+    };
+
+    handle.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      dragging = true;
+      startY = e.clientY;
+      startH = hexEl.getBoundingClientRect().height;
+      handle.classList.add('dragging');
+      document.body.style.userSelect = 'none';
+      document.body.style.cursor = 'ns-resize';
+      try { handle.setPointerCapture(e.pointerId); } catch {}
+    });
+    handle.addEventListener('pointermove', (e) => onMove(e.clientY));
+    handle.addEventListener('pointerup', onStop);
+    handle.addEventListener('pointercancel', onStop);
+    handle.addEventListener('dblclick', () => this.applyHexPaneHeight(120));
   },
 
   initTheme() {
@@ -200,12 +268,96 @@ const app = {
     });
   },
 
+  tlsKeyLogText: '',
+  tlsKeyLogName: '',
+  lastPcapBuffer: null,
+  lastPcapName: '',
+
+  isKeyLogFile(file) {
+    const n = (file?.name || '').toLowerCase();
+    return n.endsWith('.log') || n.endsWith('.key') || n.endsWith('.sslkeylog') || (n.endsWith('.txt') && /key|ssl|tls/i.test(n));
+  },
+
+  updateTlsKeyUi() {
+    const btn = document.getElementById('tlsKeyBtn');
+    const clearBtn = document.getElementById('tlsKeyClearBtn');
+    if(!btn || !clearBtn) return;
+    if(this.tlsKeyLogText) {
+      btn.classList.add('tls-loaded');
+      btn.title = `Loaded TLS keys: ${this.tlsKeyLogName} (click to replace)`;
+      clearBtn.style.display = '';
+      clearBtn.title = `Clear ${this.tlsKeyLogName}`;
+    } else {
+      btn.classList.remove('tls-loaded');
+      btn.title = 'Optional: Load NSS SSLKEYLOGFILE to decrypt TLS 1.2 / 1.3 locally in browser';
+      clearBtn.style.display = 'none';
+    }
+  },
+
+  async loadTlsKeyFile(file, reanalyze = true) {
+    const text = await file.text();
+    this.tlsKeyLogText = text;
+    this.tlsKeyLogName = file.name;
+    this.updateTlsKeyUi();
+    if(reanalyze && this.lastPcapBuffer && this.lastPcapName) {
+      this.setStatus(`Re-analyzing ${this.lastPcapName} with TLS key log ${file.name}…`, 'info');
+      await this.analyzeLastPcap();
+    } else {
+      this.setStatus(`🔑 Loaded TLS key log: ${file.name} (stays locally in browser)`, 'success');
+    }
+  },
+
+  async clearTlsKeyLog() {
+    this.tlsKeyLogText = '';
+    this.tlsKeyLogName = '';
+    const input = document.getElementById('tlsKeyInput');
+    if(input) input.value = '';
+    this.updateTlsKeyUi();
+    if(this.lastPcapBuffer && this.lastPcapName) {
+      await this.analyzeLastPcap();
+    } else {
+      this.setStatus('Cleared TLS key log.', 'info');
+    }
+  },
+
+  async handleSelectedFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if(!files.length) return;
+    const keyFile = files.find(f => this.isKeyLogFile(f));
+    const pcapFile = files.find(f => !this.isKeyLogFile(f));
+    if(keyFile) {
+      await this.loadTlsKeyFile(keyFile, !pcapFile);
+    }
+    if(pcapFile) {
+      await this.uploadFile(pcapFile);
+    }
+  },
+
+  async analyzeLastPcap() {
+    if(!this.lastPcapBuffer || !this.lastPcapName) return;
+    if(!window.v2gStaticEngine) {
+      throw new Error('Browser decoder module not initialized yet. Serve over HTTP/HTTPS (e.g., GitHub Pages or python -m http.server).');
+    }
+    const data = await window.v2gStaticEngine.analyzeBuffer(this.lastPcapBuffer.slice(0), this.lastPcapName, {
+      keyLogText: this.tlsKeyLogText || '',
+      keyLogName: this.tlsKeyLogName || '',
+    });
+    this.renderData(data);
+  },
+
   setupFileInput() {
     document.getElementById('pcapInput').addEventListener('change', async e => {
-      const file = e.target.files[0];
-      if(!file) return;
-      await this.uploadFile(file);
+      await this.handleSelectedFiles(e.target.files);
+      e.target.value = '';
     });
+    const keyInput = document.getElementById('tlsKeyInput');
+    if(keyInput) {
+      keyInput.addEventListener('change', async e => {
+        const f = e.target.files[0];
+        if(f) await this.loadTlsKeyFile(f, true);
+        e.target.value = '';
+      });
+    }
   },
 
   setupDropZone() {
@@ -215,9 +367,7 @@ const app = {
     dz.addEventListener('drop', async e => {
       e.preventDefault();
       dz.classList.remove('drag');
-      const f = e.dataTransfer.files[0];
-      if(!f) return;
-      await this.uploadFile(f);
+      await this.handleSelectedFiles(e.dataTransfer.files);
     });
   },
 
@@ -240,10 +390,12 @@ const app = {
   async uploadFile(file) {
     const fn = file.name;
     document.getElementById('fileInfo').textContent = `${fn} (${(file.size/1024).toFixed(1)} KB)`;
-    this.setStatus(`Decoding ${fn} locally in browser (PCAP + SLAC + EXIficient.js)…`, 'info');
+    this.setStatus(`Decoding ${fn} locally in browser (PCAP + SLAC + TLS + EXIficient.js)…`, 'info');
 
     try {
       if(fn.toLowerCase().endsWith('.json')) {
+        this.lastPcapBuffer = null;
+        this.lastPcapName = '';
         const data = JSON.parse(await file.text());
         this.renderData(data);
         return;
@@ -252,8 +404,9 @@ const app = {
         throw new Error('Browser decoder module not initialized yet. Serve over HTTP/HTTPS (e.g., GitHub Pages or python -m http.server).');
       }
       const buf = await file.arrayBuffer();
-      const data = await window.v2gStaticEngine.analyzeBuffer(buf, fn);
-      this.renderData(data);
+      this.lastPcapBuffer = buf;
+      this.lastPcapName = fn;
+      await this.analyzeLastPcap();
     } catch(err) {
       this.setStatus(`Error: ${err.message}`, 'error');
     }
@@ -265,6 +418,8 @@ const app = {
       const res = await fetch('./demo.json');
       if(!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      this.lastPcapBuffer = null;
+      this.lastPcapName = '';
       document.getElementById('fileInfo').textContent = 'DEMO_ISO15118_DC_FastCharge.pcap (Demo)';
       this.renderData(data);
     } catch(err) {
@@ -1653,13 +1808,18 @@ const app = {
 
       if(hasChildren) {
         const badge = node.badge ? `<span class="tree-badge">${this.escHtml(node.badge)}</span>` : '';
+        const hasVal = node.value !== undefined && node.value !== null && node.value !== '';
+        const valHtml = hasVal
+          ? `<span class="tree-node-value ${this._classifyTreeVal(node.name, String(node.value))}">${this.escHtml(String(node.value))}</span>`
+          : '';
         const nextAnc = depth === 0 ? [] : [...ancestorIsLast, isLast];
         return `
           <div class="tree-branch" data-open="${isOpen ? '1' : '0'}">
             <div class="tree-row clickable" ${hoverAttrs} onclick="app.toggleTreeBranch(this)">
               ${guides}
               <span class="tree-chevron">${isOpen ? '▾' : '▸'}</span>
-              <span class="tree-node-label node-parent">${this.escHtml(node.name)}</span>
+              <span class="tree-node-label node-parent">${this.escHtml(node.name)}${hasVal ? ':' : ''}</span>
+              ${valHtml}
               ${badge}
             </div>
             <div class="tree-children" style="display:${isOpen ? 'block' : 'none'}">
@@ -1856,6 +2016,7 @@ const app = {
     // Render Complete Hex (V2GTP/MME Header + Payload, 16 bytes/row) at top of first tab
     const fullHexWrap = document.getElementById('insFullHexWrap');
     const fullHexEl = document.getElementById('insFullHex');
+    const hexResizer = document.getElementById('insHexResizer');
     const hdrLen = m.header_len ?? (isSlac ? 5 : 8);
     const payloadLbl = m.payload_label || (isSlac ? 'SLAC Payload' : 'EXI Payload');
     const titleEl = document.getElementById('insFullHexTitle');
@@ -1870,8 +2031,10 @@ const app = {
       if(fullHexHtml) {
         fullHexEl.innerHTML = fullHexHtml;
         fullHexWrap.style.display = 'block';
+        if(hexResizer) hexResizer.style.display = 'flex';
       } else {
         fullHexWrap.style.display = 'none';
+        if(hexResizer) hexResizer.style.display = 'none';
       }
     }
 
@@ -1881,6 +2044,43 @@ const app = {
       .map(n => n.children ? {...n, children: stripRawDuplicates(n.children)} : n);
 
     let tree = stripRawDuplicates(m.v2g_tree);
+    if(Array.isArray(m.packet_layers) && m.packet_layers.length) {
+      tree = [...m.packet_layers, ...(tree || [])];
+    } else if(tree && tree.length) {
+      // Fallback collapsed Frame/Transport summary for precomputed JSON logs (e.g. demo.json) without raw packet bytes
+      const fallbackLayers = [
+        {
+          name: `Frame ${m.frame}: ${m.payload_bytes || 0} bytes payload`,
+          open: false,
+          children: [
+            { name: 'Frame Number', value: String(m.frame) },
+            { name: 'Time since first frame', value: `${Number(m.ts || 0).toFixed(6)} seconds` },
+            { name: 'Payload Length', value: `${m.payload_bytes || 0} bytes` },
+          ],
+        },
+      ];
+      if(isSlac && (m.src_mac || m.dst_mac)) {
+        fallbackLayers.push({
+          name: `Ethernet II, Src: ${m.src_mac || '—'}, Dst: ${m.dst_mac || '—'}`,
+          open: false,
+          children: [
+            { name: 'Source', value: m.src_mac || '—' },
+            { name: 'Destination', value: m.dst_mac || '—' },
+          ],
+        });
+      } else if(m.sport || m.dport) {
+        fallbackLayers.push({
+          name: `Transport Layer, Src Port: ${m.sport || 0}, Dst Port: ${m.dport || 0}`,
+          open: false,
+          children: [
+            { name: 'Source Port', value: String(m.sport || 0) },
+            { name: 'Destination Port', value: String(m.dport || 0) },
+            { name: 'Direction', value: m.direction || '—' },
+          ],
+        });
+      }
+      tree = [...fallbackLayers, ...tree];
+    }
     if(!tree || !tree.length) {
       let sigParams = m.params;
       if(!sigParams) {
@@ -2121,13 +2321,22 @@ const app = {
     document.getElementById('results').style.display = 'block';
 
     const fname = data.filename || document.getElementById('fileInfo').textContent;
+    const protoTag = (data.protocol_namespace || '').includes('15118:-20')
+      ? 'ISO 15118-20'
+      : (data.protocol_namespace || '').includes('din:70121')
+        ? 'DIN 70121'
+        : 'ISO 15118-2';
+    const tlsTag = data.tls?.detected
+      ? ` · ${data.tls.version}${data.tls.decrypted ? ' (Decrypted)' : ' (Encrypted)'}`
+      : '';
     document.getElementById('tcLabel').textContent =
-      `${fname} · ISO 15118-2 · DC Charging · ${tFull.toFixed(3)}s session`;
+      `${fname} · ${protoTag}${tlsTag} · ${tFull.toFixed(3)}s session`;
 
     document.getElementById('badgeMsgs').textContent = data.msg_count || 0;
     document.getElementById('badgeFaults').textContent = (data.faults || []).length;
 
     if(data.warning) this.setStatus('⚠ ' + data.warning, 'warn');
+    else if(data.tls?.decrypted) this.setStatus(`🔓 ${data.tls.version} (${data.tls.cipherName}) decrypted — ${sigs.length} signals, ${data.msg_count} frames, ${(data.faults||[]).length} issues`, 'success');
     else this.setStatus(`✅ Analysis complete — ${sigs.length} signals, ${data.msg_count} V2G frames, ${(data.faults||[]).length} issues`, 'success');
 
     // 1. KPI Cards

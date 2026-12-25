@@ -3,10 +3,13 @@
  * Combines pcapParser + netV2gtp + slacDecoder + BrowserV2gDecoder + stage/fault/energy analytics.
  */
 
-import { parseCaptureFile } from './pcapParser.js?v=11';
-import { extractProtocolFrames } from './netV2gtp.js?v=11';
-import { decodeSlacFrames } from './slacDecoder.js?v=11';
-import { BrowserV2gDecoder, determineMsgStage } from './v2gExiDecoder.js?v=11';
+import { parseCaptureFile } from './pcapParser.js?v=18';
+import { extractProtocolFrames } from './netV2gtp.js?v=18';
+import { decodeSlacFrames } from './slacDecoder.js?v=18';
+import { BrowserV2gDecoder, determineMsgStage } from './v2gExiDecoder.js?v=18';
+import { parseTlsKeyLog, mergeTlsKeyLogs, hasAnyTlsKeys } from './tlsKeyLog.js?v=18';
+import { processTlsStreams } from './tlsDecryptor.js?v=18';
+import { buildPacketLayerNodes } from './packetLayers.js?v=18';
 
 export const SIGNAL_METADATA = {
   EVSE_PresentVoltage_V:   { unit: 'V',  cat: 'EVSE Physical', desc: 'EVSE actual output voltage' },
@@ -38,6 +41,14 @@ function detectProtocolStages(messages) {
     ['CurrentDemand', ['PowerDelivery', 'CurrentDemand', 'ChargeLoop', 'ChargingStatus', 'MeteringReceipt']],
     ['SessionStop', ['WeldingDetection', 'SessionStop']],
   ];
+
+  const hasTls = messages.some((m) => determineMsgStage(m.name) === 'TLS');
+  if (hasTls) {
+    stageOrder = [
+      ['TLS', ['TLS_']],
+      ...stageOrder,
+    ];
+  }
 
   const hasSlac = messages.some((m) => determineMsgStage(m.name) === 'SLAC');
   if (hasSlac) {
@@ -155,6 +166,15 @@ function detectFaults(messages, signals, stages) {
         description: `${name} returned ResponseCode=${m.v2g_params.ResponseCode}`,
       });
     }
+    if (m.v2g_params?._SchemaNote) {
+      faults.push({
+        severity: 'WARNING',
+        type: 'SCHEMA_RANGE_OVERFLOW',
+        time: m.ts,
+        frame: m.frame,
+        description: `${name}: ${m.v2g_params._SchemaNote} (signed 16-bit dissectors like Wireshark wrap this value)`,
+      });
+    }
   }
 
   const stageCounts = Object.fromEntries(stages.map((s) => [s.name, s.msg_count]));
@@ -198,26 +218,41 @@ function calculateStats(signals) {
   return stats;
 }
 
-/**
- * Analyze a raw PCAP/PCAPNG ArrayBuffer entirely inside JavaScript.
- */
-export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
-  const parsed = parseCaptureFile(arrayBuffer);
-  const { slacRawFrames, v2gtpFrames, hasTlsRecords } = extractProtocolFrames(parsed);
+function finalizeAnalysis({
+  filename,
+  grammars,
+  slacRawFrames,
+  v2gtpFrames,
+  hasTlsRecords,
+  tlsResult = null,
+  rawPackets = null,
+}) {
   const slacRes = decodeSlacFrames(slacRawFrames);
 
-  const v2gDecoder = new BrowserV2gDecoder(grammars.sap || null, grammars.iso2 || null, grammars.din70121 || null);
-  const sortedV2gtp = [...v2gtpFrames].sort((a, b) => (a.tsRel - b.tsRel) || (a.frameNo - b.frameNo));
+  const v2gDecoder = new BrowserV2gDecoder(
+    grammars.sap || null,
+    grammars.iso2 || null,
+    grammars.din70121 || null,
+    grammars.iso20Common || null,
+    grammars.iso20Dc || null,
+    grammars.iso20Ac || null,
+  );
+  const allV2gtp = tlsResult?.decryptedV2gtpFrames?.length
+    ? [...v2gtpFrames, ...tlsResult.decryptedV2gtpFrames]
+    : [...v2gtpFrames];
+  const sortedV2gtp = allV2gtp.sort((a, b) => (a.tsRel - b.tsRel) || (a.frameNo - b.frameNo));
 
   // Decode V2GTP PDUs sequentially so SAP schema selection governs subsequent frames
   let offeredApps = [];
   let selectedSchemaId = '';
   let negotiatedNs = '';
   let sdpRequestsTls = false;
+  let knownSeccPort = 0;
   const v2gMessages = [];
 
   const isDinNs = (ns) => ns.includes('din:70121') || ns.includes('15118:2:2010');
   const isIso2Ns = (ns) => ns.includes('15118:2:2013');
+  const isIso20Ns = (ns) => ns.includes('15118:-20');
 
   for (const pdu of sortedV2gtp) {
     let decodeOpts = {};
@@ -230,11 +265,27 @@ export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
         decodeOpts = grammars.iso2
           ? { schemaHint: 'iso2' }
           : { skipReason: `Negotiated ${negotiatedNs} (ISO 15118-2 grammar not loaded)` };
+      } else if (isIso20Ns(negotiatedNs)) {
+        const hasNeeded = pdu.payloadType === 0x8002
+          ? !!grammars.iso20Common
+          : pdu.payloadType === 0x8004
+            ? !!grammars.iso20Dc
+            : pdu.payloadType === 0x8003
+              ? !!grammars.iso20Ac
+              : (!!grammars.iso20Common || !!grammars.iso20Dc || !!grammars.iso20Ac);
+        decodeOpts = hasNeeded
+          ? { schemaHint: 'iso20' }
+          : { skipReason: `Negotiated ${negotiatedNs} (ISO 15118-20 grammar for 0x${pdu.payloadType.toString(16)} not loaded)` };
       } else {
-        decodeOpts = { skipReason: `Negotiated ${negotiatedNs} (not in static DIN 70121 / ISO 15118-2 bundle)` };
+        decodeOpts = { skipReason: `Negotiated ${negotiatedNs} (not in static grammar bundle)` };
       }
     }
     const msg = v2gDecoder.decodeV2gtpPdu(pdu, decodeOpts);
+    if (pdu.tlsLayer) msg._tlsLayer = pdu.tlsLayer;
+    if (msg.direction === 'EV <-> EVSE' && knownSeccPort) {
+      if (msg.dport === knownSeccPort) msg.direction = 'EV -> EVSE';
+      else if (msg.sport === knownSeccPort) msg.direction = 'EVSE -> EV';
+    }
     v2gMessages.push(msg);
 
     if (msg.name === 'SupportedAppProtocolReq') {
@@ -247,21 +298,39 @@ export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
       selectedSchemaId = String(msg.v2g_params.SchemaID);
       const matched = offeredApps.find((a) => String(a.SchemaID) === selectedSchemaId);
       if (matched?.ProtocolNamespace) negotiatedNs = matched.ProtocolNamespace;
-    } else if (msg.name === 'SECCDiscoveryRes' && String(msg.v2g_params?.Security || '').includes('0x00')) {
-      sdpRequestsTls = true;
+    } else if (msg.name === 'SECCDiscoveryRes') {
+      if (String(msg.v2g_params?.Security || '').includes('0x00')) sdpRequestsTls = true;
+      const p = Number(msg.v2g_params?.SECC_Port || 0);
+      if (p > 0) knownSeccPort = p;
     }
   }
   if (!negotiatedNs && offeredApps.length === 1) {
     negotiatedNs = offeredApps[0].ProtocolNamespace;
   }
 
-  const messages = [...slacRes.messages, ...v2gMessages];
+  const tlsMessages = tlsResult?.tlsMessages || [];
+  const messages = [...slacRes.messages, ...tlsMessages, ...v2gMessages];
   messages.sort((a, b) => (a.ts - b.ts) || (a.frame - b.frame));
+
+  // Attach Wireshark-style Frame / L2 / L3 / L4 (/ TLS Record) stack layers to ALL raw capture messages
+  if (Array.isArray(rawPackets) && rawPackets.length) {
+    const pktByFrame = new Map(rawPackets.map((p) => [p.frameNo, p]));
+    for (const m of messages) {
+      const pkt = pktByFrame.get(m.frame);
+      if (pkt) {
+        const layerNodes = buildPacketLayerNodes(pkt, m._tlsLayer || null);
+        if (layerNodes.length) {
+          m.packet_layers = layerNodes;
+        }
+      }
+      delete m._tlsLayer;
+    }
+  }
 
   const signals = {};
   const msgCounts = {};
   let prevTs = null;
-  let seccPort = 0;
+  let seccPort = knownSeccPort;
   let evccPort = 0;
 
   for (const m of messages) {
@@ -303,22 +372,33 @@ export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
   const hasV2gDecoded = v2gMessages.some((m) => m.decodedOk);
   const hasV2gtpFailed = v2gMessages.some((m) => !m.decodedOk);
   const hasSlac = slacRes.messages.length > 0;
-  const method = hasV2gExiDecoded && hasSlac
-    ? 'browser_exificient_slac'
-    : hasV2gExiDecoded
-      ? 'browser_exificient_exi'
-      : hasSlac
-        ? 'browser_slac'
-        : hasV2gDecoded
-          ? 'browser_sdp'
-          : 'browser_v2gtp_fallback';
+  const tlsDecrypted = Boolean(tlsResult?.decrypted);
+
+  const method = tlsDecrypted && hasV2gExiDecoded
+    ? (hasSlac ? 'browser_tls_exificient_slac' : 'browser_tls_exificient_exi')
+    : hasV2gExiDecoded && hasSlac
+      ? 'browser_exificient_slac'
+      : hasV2gExiDecoded
+        ? 'browser_exificient_exi'
+        : hasSlac
+          ? 'browser_slac'
+          : hasV2gDecoded
+            ? 'browser_sdp'
+            : 'browser_v2gtp_fallback';
 
   const negotiatedSupported =
     !negotiatedNs ||
     (isIso2Ns(negotiatedNs) && !!grammars.iso2) ||
-    (isDinNs(negotiatedNs) && !!grammars.din70121);
+    (isDinNs(negotiatedNs) && !!grammars.din70121) ||
+    (isIso20Ns(negotiatedNs) && (!!grammars.iso20Common || !!grammars.iso20Dc || !!grammars.iso20Ac));
+
   let warning = '';
-  if (!hasV2gExiDecoded && (hasTlsRecords || sdpRequestsTls) && !hasV2gtpFailed) {
+  const tlsSummary = tlsResult?.summary || null;
+  if (tlsDecrypted && hasV2gtpFailed && negotiatedNs && !negotiatedSupported) {
+    warning = `${tlsSummary.version} (${tlsSummary.cipherName}) decrypted — ${tlsSummary.decryptedV2gtpCount} V2GTP frames extracted; negotiated ${negotiatedNs} (schema not loaded in static bundle).`;
+  } else if (!tlsDecrypted && tlsSummary?.errors?.length) {
+    warning = `TLS decryption issue: ${tlsSummary.errors[0]}`;
+  } else if (!hasV2gExiDecoded && (hasTlsRecords || sdpRequestsTls) && !hasV2gtpFailed) {
     warning = 'TLS-encrypted V2G session detected (SLAC + SDP decoded; SAP/V2G are inside TLS and require TLS keys).';
   } else if (hasV2gtpFailed && negotiatedNs && !negotiatedSupported) {
     warning = `SLAC/SDP/SAP decoded — negotiated ${negotiatedNs} (schema not loaded in static bundle).`;
@@ -340,7 +420,67 @@ export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
     evcc_port: evccPort,
     meta,
     method,
+    ...(negotiatedNs ? { protocol_namespace: negotiatedNs } : {}),
+    ...(tlsSummary?.detected ? { tls: tlsSummary } : {}),
     ...(warning ? { warning } : {}),
     filename,
   };
+}
+
+/**
+ * Analyze a raw PCAP/PCAPNG ArrayBuffer synchronously (backward-compatible API).
+ */
+export function analyzePcapBuffer(arrayBuffer, filename, grammars = {}) {
+  const parsed = parseCaptureFile(arrayBuffer);
+  const { slacRawFrames, v2gtpFrames, hasTlsRecords } = extractProtocolFrames(parsed);
+  return finalizeAnalysis({
+    filename,
+    grammars,
+    slacRawFrames,
+    v2gtpFrames,
+    hasTlsRecords,
+    rawPackets: parsed.packets,
+  });
+}
+
+/**
+ * Analyze a raw PCAP/PCAPNG ArrayBuffer with optional TLS 1.2 / 1.3 handshake inspection
+ * and Web Crypto decryption using user-supplied SSLKEYLOGFILE text and/or embedded PCAPNG DSB blocks.
+ */
+export async function analyzePcapBufferAsync(arrayBuffer, filename, grammars = {}, options = {}) {
+  const parsed = parseCaptureFile(arrayBuffer);
+  const { slacRawFrames, v2gtpFrames, hasTlsRecords, tcpStreams } = extractProtocolFrames(parsed);
+
+  // Merge embedded PCAPNG DSB secrets with any user-provided key log text
+  const keyLogs = [];
+  const keySources = [];
+  if (Array.isArray(parsed.tlsKeyLogs) && parsed.tlsKeyLogs.length) {
+    for (const raw of parsed.tlsKeyLogs) keyLogs.push(parseTlsKeyLog(raw));
+    keySources.push('PCAPNG DSB');
+  }
+  if (options?.keyLogText) {
+    const parsedUser = parseTlsKeyLog(options.keyLogText);
+    if (hasAnyTlsKeys(parsedUser)) {
+      keyLogs.push(parsedUser);
+      keySources.push(options.keyLogName || 'SSLKEYLOGFILE');
+    }
+  }
+  const mergedKeys = keyLogs.length ? mergeTlsKeyLogs(...keyLogs) : null;
+
+  let tlsResult = null;
+  if (hasTlsRecords && tcpStreams) {
+    tlsResult = await processTlsStreams(tcpStreams, mergedKeys, {
+      keySource: keySources.join(' + '),
+    });
+  }
+
+  return finalizeAnalysis({
+    filename,
+    grammars,
+    slacRawFrames,
+    v2gtpFrames,
+    hasTlsRecords,
+    tlsResult,
+    rawPackets: parsed.packets,
+  });
 }

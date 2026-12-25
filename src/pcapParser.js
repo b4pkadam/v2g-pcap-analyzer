@@ -57,12 +57,14 @@ function parseClassicPcap(bytes, view) {
     });
     off += inclLen;
   }
-  return { format: 'pcap', linkType, packets };
+  return { format: 'pcap', linkType, packets, tlsKeyLogs: [] };
 }
 
 function parsePcapng(bytes, view) {
   const packets = [];
   const interfaces = [];
+  const tlsKeyLogs = [];
+  const textDecoder = typeof TextDecoder !== 'undefined' ? new TextDecoder('utf-8', { fatal: false }) : null;
   let off = 0;
   let le = true;
   let firstTs = null;
@@ -132,9 +134,21 @@ function parsePcapng(bytes, view) {
         linkType: iface.linkType,
         data: bytes.subarray(off + 12, off + 12 + capLen),
       });
+    } else if (blockType === 0x0000000a && blockLen >= 20) {
+      // Decryption Secrets Block (DSB): 0x544c534b = "TLSK" (TLS Key Log)
+      const secretsType = view.getUint32(off + 8, le);
+      const secretsLen = view.getUint32(off + 12, le);
+      const dataStart = off + 16;
+      if (secretsType === 0x544c534b && secretsLen > 0 && dataStart + secretsLen <= off + blockLen - 4) {
+        const raw = bytes.subarray(dataStart, dataStart + secretsLen);
+        const text = textDecoder
+          ? textDecoder.decode(raw)
+          : String.fromCharCode(...raw);
+        if (text.trim()) tlsKeyLogs.push(text);
+      }
     }
 
     off += blockLen;
   }
-  return { format: 'pcapng', linkType: interfaces[0]?.linkType ?? 1, packets };
+  return { format: 'pcapng', linkType: interfaces[0]?.linkType ?? 1, packets, tlsKeyLogs };
 }

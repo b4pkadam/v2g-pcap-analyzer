@@ -113,6 +113,7 @@ export function extractProtocolFrames(parsedCapture) {
       (sport === 15118 || dport === 15118 || sport >= 49152 || dport >= 49152)
     ) {
       hasTlsRecords = true;
+      stream.hasTlsRecords = true;
     }
     stream.segments.push({
       startByte: stream.bufLen,
@@ -129,6 +130,12 @@ export function extractProtocolFrames(parsedCapture) {
     combined.set(seg, stream.bufLen);
     stream.buf = combined;
     stream.bufLen = combined.length;
+
+    // Do not scan encrypted TLS record bytes for plaintext V2GTP magic (avoids false hits)
+    if (stream.hasTlsRecords) {
+      stream.readOff = stream.bufLen;
+      return;
+    }
 
     // Drain complete V2GTP PDUs
     while (stream.readOff + 8 <= stream.bufLen) {
@@ -321,5 +328,5 @@ export function extractProtocolFrames(parsedCapture) {
     }
   }
 
-  return { slacRawFrames, v2gtpFrames, hasTlsRecords };
+  return { slacRawFrames, v2gtpFrames, hasTlsRecords, tcpStreams };
 }

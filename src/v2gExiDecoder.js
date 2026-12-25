@@ -42,10 +42,37 @@ export const V2G_ALLOWED_SIGNALS = {
   ChargingStatusRes: new Set(['EVSE_MaxCurrent_A']),
   MeteringReceiptReq: new Set(),
   MeteringReceiptRes: new Set(),
+  MeteringConfirmationReq: new Set(),
+  MeteringConfirmationRes: new Set(),
   WeldingDetectionReq: new Set(['EV_PresentSOC_percent', 'EV_RESS_SOC_percent']),
   WeldingDetectionRes: new Set(['EVSE_PresentVoltage_V']),
   SessionStopReq: new Set(),
   SessionStopRes: new Set(),
+  // ISO 15118-20 Common & DC/AC message scopes
+  AuthorizationSetupReq: new Set(),
+  AuthorizationSetupRes: new Set(),
+  ScheduleExchangeReq: new Set(),
+  ScheduleExchangeRes: new Set(),
+  VehicleCheckInReq: new Set(),
+  VehicleCheckInRes: new Set(),
+  VehicleCheckOutReq: new Set(),
+  VehicleCheckOutRes: new Set(),
+  CertificateInstallationReq: new Set(),
+  CertificateInstallationRes: new Set(),
+  DC_ChargeParameterDiscoveryReq: new Set(['EV_MaxVoltage_V', 'EV_MaxCurrent_A', 'EV_MaxPower_kW', 'EV_PresentSOC_percent']),
+  DC_ChargeParameterDiscoveryRes: new Set(['EVSE_MaxVoltage_V', 'EVSE_MaxCurrent_A', 'EVSE_MaxPower_kW']),
+  DC_CableCheckReq: new Set(),
+  DC_CableCheckRes: new Set(),
+  DC_PreChargeReq: new Set(['EV_TargetVoltage_V', 'EV_TargetCurrent_A', 'EV_PresentSOC_percent']),
+  DC_PreChargeRes: new Set(['EVSE_PresentVoltage_V']),
+  DC_ChargeLoopReq: new Set(['EV_TargetVoltage_V', 'EV_TargetCurrent_A', 'EV_MaxVoltage_V', 'EV_MaxCurrent_A', 'EV_MaxPower_kW', 'EV_PresentSOC_percent', 'CalcPowerTarget_kW']),
+  DC_ChargeLoopRes: new Set(['EVSE_PresentVoltage_V', 'EVSE_PresentCurrent_A', 'EVSE_MaxVoltage_V', 'EVSE_MaxCurrent_A', 'EVSE_MaxPower_kW', 'CalcPowerPresent_kW']),
+  DC_WeldingDetectionReq: new Set(),
+  DC_WeldingDetectionRes: new Set(['EVSE_PresentVoltage_V']),
+  AC_ChargeParameterDiscoveryReq: new Set(['EV_MaxVoltage_V', 'EV_MaxCurrent_A', 'EV_MaxPower_kW']),
+  AC_ChargeParameterDiscoveryRes: new Set(['EVSE_MaxVoltage_V', 'EVSE_MaxCurrent_A', 'EVSE_MaxPower_kW']),
+  AC_ChargeLoopReq: new Set(['EV_MaxPower_kW', 'EV_PresentSOC_percent']),
+  AC_ChargeLoopRes: new Set(['EVSE_MaxPower_kW']),
 };
 
 export const V2G_MSG_DESCRIPTIONS = {
@@ -79,6 +106,24 @@ export const V2G_MSG_DESCRIPTIONS = {
   WeldingDetectionRes: 'EVSE reports welding detection isolation result.',
   SessionStopReq: 'EV terminates session and requests connector unlocking.',
   SessionStopRes: 'EVSE safely terminates communication and unlocks charge inlet.',
+  AuthorizationSetupReq: 'EV queries supported authorization services (EIM / PnC) in ISO 15118-20.',
+  AuthorizationSetupRes: 'EVSE reports available authorization modes and certificate installation support.',
+  ScheduleExchangeReq: 'EV sends energy request and requests Scheduled or Dynamic control mode (ISO 15118-20).',
+  ScheduleExchangeRes: 'EVSE returns schedule tuples or confirms Dynamic control mode.',
+  DC_ChargeParameterDiscoveryReq: 'EV sends DC voltage/current/power limits (ISO 15118-20).',
+  DC_ChargeParameterDiscoveryRes: 'EVSE sends DC voltage/current/power limits (ISO 15118-20).',
+  DC_CableCheckReq: 'EV requests EVSE DC cable insulation check (ISO 15118-20).',
+  DC_CableCheckRes: 'EVSE reports cable insulation check progress (ISO 15118-20).',
+  DC_PreChargeReq: 'EV sends present/target voltage for DC pre-charge matching (ISO 15118-20).',
+  DC_PreChargeRes: 'EVSE reports actual present output voltage during pre-charge (ISO 15118-20).',
+  DC_ChargeLoopReq: 'Cyclic ISO 15118-20 DC charging loop with SOC, display parameters, and energy/power requests.',
+  DC_ChargeLoopRes: 'Cyclic ISO 15118-20 DC charging loop reporting present voltage/current and dynamic limits.',
+  DC_WeldingDetectionReq: 'EV requests contactor welding detection after power stop (ISO 15118-20).',
+  DC_WeldingDetectionRes: 'EVSE reports residual output voltage during welding detection (ISO 15118-20).',
+  AC_ChargeParameterDiscoveryReq: 'EV sends AC charging power limits (ISO 15118-20).',
+  AC_ChargeParameterDiscoveryRes: 'EVSE sends AC charging power limits (ISO 15118-20).',
+  AC_ChargeLoopReq: 'Cyclic ISO 15118-20 AC charging loop request.',
+  AC_ChargeLoopRes: 'Cyclic ISO 15118-20 AC charging loop response.',
 };
 
 const PHYSICAL_TO_SIGNAL = {
@@ -92,6 +137,39 @@ const PHYSICAL_TO_SIGNAL = {
   EVMaximumCurrentLimit: 'EV_MaxCurrent_A',
   EVSEMaximumPowerLimit: 'EVSE_MaxPower_kW',
   EVMaximumPowerLimit: 'EV_MaxPower_kW',
+  // ISO 15118-20 element names (RationalNumberType)
+  EVSEMaximumVoltage: 'EVSE_MaxVoltage_V',
+  EVSEMaximumCurrent: 'EVSE_MaxCurrent_A',
+  EVSEMaximumChargeCurrent: 'EVSE_MaxCurrent_A',
+  EVSEMaximumChargePower: 'EVSE_MaxPower_kW',
+  EVMaximumVoltage: 'EV_MaxVoltage_V',
+  EVMaximumCurrent: 'EV_MaxCurrent_A',
+  EVMaximumChargeCurrent: 'EV_MaxCurrent_A',
+  EVMaximumChargePower: 'EV_MaxPower_kW',
+};
+
+const IMPLIED_UNITS_ISO20 = {
+  EVSEPresentVoltage: 'V',
+  EVPresentVoltage: 'V',
+  EVTargetVoltage: 'V',
+  EVSEMaximumVoltage: 'V',
+  EVSEMinimumVoltage: 'V',
+  EVMaximumVoltage: 'V',
+  EVMinimumVoltage: 'V',
+  EVSEPresentCurrent: 'A',
+  EVTargetCurrent: 'A',
+  EVSEMaximumChargeCurrent: 'A',
+  EVSEMinimumChargeCurrent: 'A',
+  EVMaximumChargeCurrent: 'A',
+  EVMinimumChargeCurrent: 'A',
+  EVSEMaximumChargePower: 'W',
+  EVSEMinimumChargePower: 'W',
+  EVMaximumChargePower: 'W',
+  EVMinimumChargePower: 'W',
+  BatteryEnergyCapacity: 'Wh',
+  EVTargetEnergyRequest: 'Wh',
+  EVMaximumEnergyRequest: 'Wh',
+  EVMinimumEnergyRequest: 'Wh',
 };
 
 const SCALAR_TO_SIGNAL = {
@@ -150,8 +228,16 @@ class TreeTraceHandler {
     this.xmlParts.push(`<${localName}>`);
   }
   attribute(uri, localName, value) {
+    const valStr = String(value);
     if (this.stack.length) {
-      this.stack[this.stack.length - 1]._attrs.push({ name: localName, value: String(value) });
+      this.stack[this.stack.length - 1]._attrs.push({ name: localName, value: valStr });
+    }
+    // Inject attribute into the most recent opening tag in xmlParts for accurate Hex/XML view
+    if (this.xmlParts.length) {
+      const last = this.xmlParts[this.xmlParts.length - 1];
+      if (last.startsWith('<') && !last.startsWith('</') && last.endsWith('>')) {
+        this.xmlParts[this.xmlParts.length - 1] = `${last.slice(0, -1)} ${localName}="${valStr}">`;
+      }
     }
   }
   characters(chars) {
@@ -172,11 +258,15 @@ class TreeTraceHandler {
   }
 }
 
-function finalizeTreeNode(node, flatParams, numericSignals) {
+function finalizeTreeNode(node, flatParams, numericSignals, warnings = null) {
   const byteRange =
     typeof node._startByte === 'number' && typeof node._endByte === 'number'
       ? [node._startByte, node._endByte]
       : undefined;
+
+  const attrNodes = Array.isArray(node._attrs) && node._attrs.length
+    ? node._attrs.map((a) => ({ name: `@${a.name}`, value: a.value }))
+    : [];
 
   if (!node.children.length) {
     const val = (node._text || '').trim();
@@ -188,34 +278,46 @@ function finalizeTreeNode(node, flatParams, numericSignals) {
     }
     const out = { name: node.name };
     if (val) out.value = val;
+    if (attrNodes.length) out.children = attrNodes;
     if (byteRange) out.byte_range = byteRange;
     return out;
   }
 
-  // Collapse ISO 15118 PhysicalValueType (Value * 10^Multiplier + Unit) cleanly
+  // Collapse ISO 15118 PhysicalValueType (Value * 10^Multiplier + Unit) or ISO 15118-20 RationalNumberType (Value * 10^Exponent)
+  // while preserving Exponent/Multiplier, Value, and Unit child nodes verbatim for Wireshark-grade inspection.
   const childNames = new Set(node.children.map((c) => c.name));
   if (childNames.has('Value') && (childNames.has('Multiplier') || childNames.has('Exponent'))) {
     const byName = Object.fromEntries(node.children.map((c) => [c.name, (c._text || '').trim()]));
     const rawVal = Number(byName.Value || 0);
     const exp = Number(byName.Multiplier ?? byName.Exponent ?? 0);
-    const unit = byName.Unit || '';
+    const unit = byName.Unit || IMPLIED_UNITS_ISO20[node.name] || '';
     const scaled = rawVal * Math.pow(10, exp);
     const cleanScaled = Math.abs(scaled - Math.round(scaled)) < 1e-9 ? Math.round(scaled) : Number(scaled.toFixed(4));
     const display = unit ? `${cleanScaled} ${unit}` : String(cleanScaled);
+    if (warnings && (rawVal < -32768 || rawVal > 32767)) {
+      warnings.push(`${node.name}.Value=${rawVal} exceeds xs:short range (-32768..32767); exponent=${exp}`);
+    }
     flatParams[node.name] = display;
     if (node.name in PHYSICAL_TO_SIGNAL) {
       const sigKey = PHYSICAL_TO_SIGNAL[node.name];
-      const scaledUnit = sigKey.endsWith('_kW') && unit === 'W' ? cleanScaled / 1000 : cleanScaled;
+      const scaledUnit = sigKey.endsWith('_kW') && (unit === 'W' || !unit) ? cleanScaled / 1000 : cleanScaled;
       if (withinSignalBounds(sigKey, scaledUnit)) numericSignals[sigKey] = scaledUnit;
     }
-    const out = { name: node.name, value: display };
+    const rawChildren = [
+      ...attrNodes,
+      ...node.children.map((c) => finalizeTreeNode(c, {}, {}, null)),
+    ];
+    const out = { name: node.name, value: display, children: rawChildren };
     if (byteRange) out.byte_range = byteRange;
     return out;
   }
 
   const out = {
     name: node.name,
-    children: node.children.map((c) => finalizeTreeNode(c, flatParams, numericSignals)),
+    children: [
+      ...attrNodes,
+      ...node.children.map((c) => finalizeTreeNode(c, flatParams, numericSignals, warnings)),
+    ],
   };
   if (byteRange) out.byte_range = byteRange;
   return out;
@@ -227,7 +329,7 @@ function buildV2gtpHeaderNode(fullBytes) {
   const ptype = `0x${((fullBytes[2] << 8) | fullBytes[3]).toString(16).padStart(4, '0')}`;
   const plen = ((fullBytes[4] << 24) >>> 0) + (fullBytes[5] << 16) + (fullBytes[6] << 8) + fullBytes[7];
   return {
-    name: 'V2GTP Header',
+    name: 'V2G Transfer Protocol',
     byte_range: [0, 8],
     children: [
       { name: 'ProtocolVersion', value: ver, byte_range: [0, 1] },
@@ -250,11 +352,27 @@ function extractMessageName(root) {
 }
 
 function formatIpv6(bytes) {
-  const parts = [];
+  const groups = [];
   for (let i = 0; i < 16; i += 2) {
-    parts.push(((bytes[i] << 8) | bytes[i + 1]).toString(16));
+    groups.push(((bytes[i] << 8) | bytes[i + 1]).toString(16));
   }
-  return parts.join(':');
+  // RFC 5952 canonical zero-run compression (e.g., 0:0:0:0:0:0:0:1 -> ::1)
+  let bestStart = -1;
+  let bestLen = 1;
+  for (let i = 0; i < 8; ) {
+    if (groups[i] !== '0') { i += 1; continue; }
+    let j = i;
+    while (j < 8 && groups[j] === '0') j += 1;
+    if (j - i > bestLen) {
+      bestStart = i;
+      bestLen = j - i;
+    }
+    i = j;
+  }
+  if (bestStart === -1) return groups.join(':');
+  const head = groups.slice(0, bestStart).join(':');
+  const tail = groups.slice(bestStart + bestLen).join(':');
+  return `${head}::${tail}`;
 }
 
 function decodeSdpPdu(pdu, fullHex, hdrNode) {
@@ -357,10 +475,20 @@ function decodeSdpPdu(pdu, fullHex, hdrNode) {
 }
 
 export class BrowserV2gDecoder {
-  constructor(sapGrammarJson, iso2GrammarJson, dinGrammarJson = null) {
+  constructor(
+    sapGrammarJson,
+    iso2GrammarJson,
+    dinGrammarJson = null,
+    iso20CommonGrammarJson = null,
+    iso20DcGrammarJson = null,
+    iso20AcGrammarJson = null,
+  ) {
     this.sapGrammars = sapGrammarJson ? Grammars.fromJson(sapGrammarJson) : null;
     this.iso2Grammars = iso2GrammarJson ? Grammars.fromJson(iso2GrammarJson) : null;
     this.dinGrammars = dinGrammarJson ? Grammars.fromJson(dinGrammarJson) : null;
+    this.iso20CommonGrammars = iso20CommonGrammarJson ? Grammars.fromJson(iso20CommonGrammarJson) : null;
+    this.iso20DcGrammars = iso20DcGrammarJson ? Grammars.fromJson(iso20DcGrammarJson) : null;
+    this.iso20AcGrammars = iso20AcGrammarJson ? Grammars.fromJson(iso20AcGrammarJson) : null;
   }
 
   _tryDecode(grammars, exiBytes, schemaLabel, strict = false) {
@@ -388,7 +516,7 @@ export class BrowserV2gDecoder {
     const skipReason = opts.skipReason || opts.skipIso2Reason;
     if (skipReason) {
       decodeErrors.push(skipReason);
-    } else if (exiBytes.length > 0 && (pdu.payloadType === 0x8001 || pdu.payloadType === 0x8004)) {
+    } else if (exiBytes.length > 0 && (pdu.payloadType === 0x8001 || pdu.payloadType === 0x8002 || pdu.payloadType === 0x8003 || pdu.payloadType === 0x8004)) {
       // Strip optional 4-byte "$EXI" cookie header (0x24 0x45 0x58 0x49) if present
       const exiStream =
         exiBytes.length > 4 &&
@@ -407,7 +535,13 @@ export class BrowserV2gDecoder {
         exiStream[1] === 0x40;
 
       let schemaOrder;
-      if (opts.schemaHint === 'din70121') {
+      if (pdu.payloadType === 0x8002) {
+        schemaOrder = [[this.iso20CommonGrammars, 'urn:iso:std:iso:15118:-20:CommonMessages']];
+      } else if (pdu.payloadType === 0x8003) {
+        schemaOrder = [[this.iso20AcGrammars, 'urn:iso:std:iso:15118:-20:AC']];
+      } else if (pdu.payloadType === 0x8004 && (opts.schemaHint === 'iso20' || this.iso20DcGrammars)) {
+        schemaOrder = [[this.iso20DcGrammars, 'urn:iso:std:iso:15118:-20:DC']];
+      } else if (opts.schemaHint === 'din70121') {
         schemaOrder = sapHint
           ? [
               [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
@@ -427,6 +561,13 @@ export class BrowserV2gDecoder {
               [this.iso2Grammars, 'urn:iso:15118:2:2013:MsgDef'],
               [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
             ];
+      } else if (opts.schemaHint === 'iso20') {
+        schemaOrder = [
+          [this.sapGrammars, 'urn:iso:15118:2:2010:AppProtocol'],
+          [this.iso20CommonGrammars, 'urn:iso:std:iso:15118:-20:CommonMessages'],
+          [this.iso20DcGrammars, 'urn:iso:std:iso:15118:-20:DC'],
+          [this.iso20AcGrammars, 'urn:iso:std:iso:15118:-20:AC'],
+        ];
       } else {
         schemaOrder = sapHint
           ? [
@@ -460,13 +601,25 @@ export class BrowserV2gDecoder {
     }
 
     if (!decoded) {
-      const errNote = decodeErrors.length ? decodeErrors.join(' | ') : `Unsupported PayloadType 0x${pdu.payloadType.toString(16)}`;
+      const ptypeLabels = {
+        0x8001: 'EXI V2G Message',
+        0x8002: 'ISO 15118-20 Common',
+        0x8003: 'ISO 15118-20 AC',
+        0x8004: 'ISO 15118-20 DC',
+        0x8005: 'ISO 15118-20 AC-DP',
+        0x8006: 'ISO 15118-20 WPT',
+      };
+      const ptypeHex = `0x${pdu.payloadType.toString(16).padStart(4, '0')}`;
+      const ptypeDesc = ptypeLabels[pdu.payloadType] || '';
+      const errNote = decodeErrors.length
+        ? decodeErrors.join(' | ')
+        : `Unsupported PayloadType ${ptypeHex}${ptypeDesc ? ` (${ptypeDesc})` : ''}`;
       return {
         decodedOk: false,
         frame: frameNo,
         ts: Math.round(tsRel * 1e6) / 1e6,
         name: 'V2GTP_Frame',
-        desc: `Raw V2GTP payload (${payloadLen} B) — ${errNote}`,
+        desc: `${pdu.decryptedFromTls ? '[TLS-Decrypted] ' : ''}Raw V2GTP payload (${payloadLen} B${ptypeDesc ? `, ${ptypeDesc}` : ''}) — ${errNote}`,
         direction: 'EV <-> EVSE',
         stage: 'Other',
         sport,
@@ -474,13 +627,14 @@ export class BrowserV2gDecoder {
         payload_bytes: payloadLen,
         full_hex: fullHex,
         header_len: 8,
-        payload_label: 'V2GTP Payload',
+        payload_label: pdu.decryptedFromTls ? 'Decrypted V2GTP Payload' : 'V2GTP Payload',
         hex_dump: formatHexDump(fullHex),
         raw_xml: '',
         params: {},
         v2g_params: {
-          PayloadType: `0x${pdu.payloadType.toString(16).padStart(4, '0')}`,
+          PayloadType: ptypeDesc ? `${ptypeHex} (${ptypeDesc})` : ptypeHex,
           EXI_Prefix: bytesToHex(exiBytes.subarray(0, 6)).toUpperCase(),
+          ...(pdu.decryptedFromTls ? { DecryptedFromTLS: 'true' } : {}),
           DecodeError: errNote,
         },
         v2g_tree: [hdrNode],
@@ -491,7 +645,11 @@ export class BrowserV2gDecoder {
     const msgName = extractMessageName(decoded.handler.root);
     const flatParams = {};
     const numericSignals = {};
-    const rootTree = finalizeTreeNode(decoded.handler.root, flatParams, numericSignals);
+    const schemaWarnings = [];
+    const rootTree = finalizeTreeNode(decoded.handler.root, flatParams, numericSignals, schemaWarnings);
+    if (schemaWarnings.length) {
+      flatParams._SchemaNote = schemaWarnings.join('; ');
+    }
 
     // Preserve all offered AppProtocol entries on SupportedAppProtocolReq so SAP SchemaID selection is traceable
     let appProtocols = null;
@@ -535,7 +693,7 @@ export class BrowserV2gDecoder {
       frame: frameNo,
       ts: Math.round(tsRel * 1e6) / 1e6,
       name: msgName,
-      desc: V2G_MSG_DESCRIPTIONS[msgName] || `${decoded.schemaLabel.includes('din:70121') ? 'DIN 70121' : 'ISO 15118-2'} ${msgName} frame.`,
+      desc: V2G_MSG_DESCRIPTIONS[msgName] || `${decoded.schemaLabel.includes('din:70121') ? 'DIN 70121' : decoded.schemaLabel.includes('15118:-20') ? 'ISO 15118-20' : 'ISO 15118-2'} ${msgName} frame.`,
       direction,
       stage: determineMsgStage(msgName),
       sport,
@@ -559,6 +717,7 @@ export class BrowserV2gDecoder {
 
 export function determineMsgStage(msgName) {
   const m = (msgName || '').toLowerCase();
+  if (m.startsWith('tls_')) return 'TLS';
   if (m.startsWith('cm_slac') || m.startsWith('cm_atten') || m.startsWith('cm_start_atten') || m.startsWith('cm_mnbc') || m.startsWith('cm_validate') || m.startsWith('cm_set_key') || m.startsWith('homeplug')) {
     return 'SLAC';
   }
